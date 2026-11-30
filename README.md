@@ -1,8 +1,8 @@
 # Failure Prediction AI - VentureAnalyzer
 
-Failure Prediction AI is a project analyzer. It collects a structured project profile, saves it to PostgreSQL, and uses Gemini to generate a market and competitor analysis. The Streamlit dashboard presents the analysis and lets teammates revisit saved projects.
+Failure Prediction AI is a project analyzer. It collects a structured project profile, saves it to PostgreSQL, and uses Gemini for market analysis and SWOT generation. The Streamlit dashboard presents the results and lets teammates revisit saved projects and assessments.
 
-The current app focuses on market context, opportunities, challenges, missing information, assumptions, and confidence. It does not calculate a numerical risk score. Live competitor search is not configured, so competitor results are marked insufficient and user-entered competitors are not treated as verified.
+Milestone 1 provides market context, opportunities, challenges, missing information, assumptions, and confidence. Live competitor search is not configured, so competitor results are marked insufficient and user-entered competitors are not treated as verified.
 
 ## How the app works
 
@@ -13,8 +13,22 @@ The current app focuses on market context, opportunities, challenges, missing in
 5. The API loads the saved project, builds the existing analysis prompt, and calls Gemini using JSON response mode.
 6. FastAPI validates the generated response, stores the analysis in PostgreSQL, and returns it to Streamlit for display.
 7. Later, the **My Projects** page loads saved projects and retrieves the latest analysis with `GET /projects/{project_id}/market-analysis`.
+8. The **Risk Assessment** page sends `POST /projects/{project_id}/assessment`; the backend combines project data with the latest completed market analysis when available, generates a SWOT analysis, and saves the assessment.
+9. The page can retrieve the latest saved assessment with `GET /projects/{project_id}/assessment`.
 
 Gemini currently uses `gemini-3.5-flash-lite`, API version `v1beta`, and a 12-second SDK timeout. Analysis generation can fail if the upstream service is unavailable or slow; failed analyses can be manually retried from **My Projects**.
+
+## Milestone 2 — AI assessment
+
+The assessment workflow returns risk assessment, Gemini-generated SWOT, feasibility assessment, missing information, and assumptions. Risk and feasibility scores remain unavailable when the stored project data does not support a reliable numerical score; missing information is reported instead of inventing a score. The latest completed Milestone 1 market analysis is optional context. If SWOT generation fails or returns invalid data, the API returns an error and does not save fabricated SWOT content.
+
+## Assessment architecture
+
+- `routers/assessments.py` exposes POST to generate an assessment and GET to retrieve the latest saved assessment.
+- `services/assessment_service.py` loads optional completed market-analysis context, coordinates assessment generation, validates the response, and persists it.
+- `services/feasibility.py` produces deterministic risk and feasibility results, leaving scores null when evidence is insufficient.
+- `services/swot.py` uses Gemini to generate SWOT content and validates it against the existing Pydantic schema.
+- `services/gemini_service.py` owns the shared Gemini client and existing Milestone 1 market-analysis generation; assessment reuses the client without duplicating that generation flow.
 
 ## Project layout
 
@@ -26,19 +40,25 @@ failure-prediction-ai/
 |-- schemas.py                   # Pydantic request and response schemas
 |-- routers/
 |   |-- projects.py              # Project submission and retrieval
-|   `-- analysis.py              # Analysis generation and retrieval
+|   |-- analysis.py              # Market-analysis generation and retrieval
+|   `-- assessments.py           # Assessment generation and retrieval
 |-- services/
-|   `-- gemini_service.py        # Gemini client and production prompt
+|   |-- assessment_service.py    # Assessment orchestration and persistence
+|   |-- feasibility.py           # Deterministic risk and feasibility results
+|   |-- gemini_service.py        # Shared Gemini client and market-analysis generation
+|   `-- swot.py                  # Gemini SWOT generation and validation
 |-- frontend/
 |   |-- app.py                   # Streamlit navigation
 |   |-- utils.py                 # API client and shared analysis display
 |   `-- views/
 |       |-- submit.py            # Project form and analysis generation flow
 |       |-- projects.py          # Saved projects and analysis retrieval
+|       |-- risk.py              # Risk, SWOT, and feasibility assessment view
 |       `-- status.py            # Backend and database status
 |-- requirements.txt
 |-- .env.example
-`-- test_foundation.py
+`-- tests/
+    `-- test_assessment_workflow.py
 ```
 
 ## Prerequisites
@@ -105,6 +125,7 @@ Streamlit prints the local URL when it starts, typically `http://localhost:8501`
 
 - **Submit Project:** enter the project details you know, mark unknowns where offered, and submit. The app saves the project first, then asks Gemini to generate its analysis.
 - **My Projects:** browse saved project records, view their latest analysis, or manually request analysis again.
+- **Risk Assessment:** generate a risk, SWOT, and feasibility assessment, or load the latest saved assessment.
 - **System Status:** check the backend and PostgreSQL health endpoints.
 
 The form preserves separate statuses for unknown budget, runway, and competitor information. Competitor names and URLs entered by the user are retained with the project, but they are not independently verified by the current backend.
@@ -122,6 +143,8 @@ The form preserves separate statuses for unknown budget, runway, and competitor 
 | `GET` | `/projects/{project_id}` | Retrieve one project |
 | `POST` | `/projects/{project_id}/market-analysis` | Generate and save an analysis |
 | `GET` | `/projects/{project_id}/market-analysis` | Retrieve the latest saved analysis |
+| `POST` | `/projects/{project_id}/assessment` | Generate and save an assessment |
+| `GET` | `/projects/{project_id}/assessment` | Retrieve the latest saved assessment |
 
 ## Tests and checks
 
@@ -131,7 +154,7 @@ Run the basic test suite from the repository root:
 .\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider
 ```
 
-The optional PostgreSQL integration test requires a separate `TEST_DATABASE_URL`. It creates a temporary test project in that database and removes it afterward. Do not point `TEST_DATABASE_URL` at a database containing user data.
+The assessment workflow tests use a temporary SQLite database and mock Gemini calls; they do not require PostgreSQL or a Gemini API key.
 
 ## Troubleshooting
 

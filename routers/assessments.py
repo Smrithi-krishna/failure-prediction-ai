@@ -4,11 +4,12 @@ from sqlalchemy.orm import Session
 from database import get_db
 from models import Project, ProjectAssessment
 from schemas import AssessmentResponse, AssessmentResult
+from services.assessment_service import create_assessment as build_assessment
 
 router = APIRouter(tags=["Milestone 2"])
 
 
-@router.post("/projects/{project_id}/assessment")
+@router.post("/projects/{project_id}/assessment", response_model=AssessmentResponse)
 def create_assessment(
     project_id: int,
     db: Session = Depends(get_db),
@@ -21,10 +22,18 @@ def create_assessment(
             detail="Project not found",
         )
 
-    raise HTTPException(
-        status_code=501,
-        detail="Assessment generation is awaiting the assessment service.",
-    )
+    try:
+        return build_assessment(project, db)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Assessment could not be generated. Please try again later.",
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Assessment could not be saved.",
+        ) from exc
 
 
 @router.get(
