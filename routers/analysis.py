@@ -184,8 +184,12 @@ def analyse_market(
             detail="Analysis could not be saved",
         ) from exc
 
-    return {
-        "message": "Market analysis completed",
+        return {
+        "message": {
+            "complete": "Market analysis completed",
+            "partial": "Market analysis saved with partial research",
+            "unavailable": "Market analysis saved, but research is unavailable",
+        }[validated.research_status],
         "project_id": project_id,
         "analysis": result,
     }
