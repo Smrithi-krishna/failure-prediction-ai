@@ -44,14 +44,11 @@ def analyse_market(
     try:
         project = ProjectCreate(
             project_name=db_project.project_name,
-
-            # New project inputs for V2 analysis.
             current_stage=db_project.current_stage,
             team_size=db_project.team_size,
             team_roles_covered=db_project.team_roles_covered,
             founder_commitment=db_project.founder_commitment,
             target_launch_months=db_project.target_launch_months,
-
             project_type=db_project.project_type or "Not known yet",
             description=db_project.description or "Not known yet",
             problem_being_solved=(
@@ -184,7 +181,7 @@ def analyse_market(
             detail="Analysis could not be saved",
         ) from exc
 
-        return {
+    return {
         "message": {
             "complete": "Market analysis completed",
             "partial": "Market analysis saved with partial research",
@@ -224,7 +221,6 @@ def get_market_analysis(
             detail="No analysis found for this project",
         )
 
-    # Return the complete stored payload without converting V1 or V2.
     return {
         "project_id": project_id,
         "status": latest.status,
