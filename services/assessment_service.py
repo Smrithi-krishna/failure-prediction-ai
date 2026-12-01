@@ -1,11 +1,19 @@
 import logging
+from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
 from models import MarketAnalysis, Project, ProjectAssessment
 from schemas import AssessmentResponse, AssessmentResult
-from services.feasibility import assess_feasibility, assess_risk
-from services.swot import generate_swot
+from services.ai_models import AssessmentMetadata, AssessmentV2, MarketAnalysisV2
+from services.feasibility import (
+    assess_feasibility,
+    assess_risk,
+    calculate_feasibility_v2,
+    calculate_risk_v2,
+    calculate_success_prediction,
+)
+from services.swot import generate_swot, generate_swot_v2
 
 logger = logging.getLogger(__name__)
 
@@ -60,4 +68,48 @@ def create_assessment(project: Project, db: Session) -> AssessmentResponse:
         assessment_id=assessment.id,
         created_at=assessment.created_at,
         result=result,
+    )
+
+
+class MarketAnalysisPrerequisiteError(RuntimeError):
+    """The latest market analysis is missing, failed, legacy, or incompatible."""
+
+
+def build_assessment_v2(project: Project, market_analysis: dict | None) -> AssessmentV2:
+    """Build V2 assessment from inputs already retrieved by the backend."""
+    if not isinstance(market_analysis, dict):
+        raise MarketAnalysisPrerequisiteError("A completed MarketAnalysisV2 is required.")
+    try:
+        market = MarketAnalysisV2.model_validate(market_analysis)
+    except Exception as exc:
+        raise MarketAnalysisPrerequisiteError("The latest MarketAnalysis is not compatible with schema version 2.0.") from exc
+    market_data = market.model_dump(mode="json")
+    risk = calculate_risk_v2(project, market_data)
+    feasibility = calculate_feasibility_v2(project, market_data)
+    prediction = calculate_success_prediction(risk, feasibility)
+    swot = generate_swot_v2(project, market_data)
+    missing = list(dict.fromkeys(
+        item for category in risk.categories.values() for item in category.missing_information
+    ))
+    missing.extend(item for metric in feasibility.assessment_metrics.values() for item in metric.missing_information)
+    missing = list(dict.fromkeys(missing + market.quality_metadata.missing_information))
+    assumptions = list(dict.fromkeys(market.quality_metadata.assumptions + [
+        "Runway relative to target launch is a timing proxy; burn rate and operating costs were not collected.",
+        "Team size, role coverage, and founder commitment are capacity proxies, not evidence of skills or experience.",
+        "Scores use the deterministic heuristic rubric v1.0 and are not calibrated against historical outcomes.",
+    ]))
+    coverage = "high" if risk.scoring_coverage_pct == 100 and feasibility.scoring_coverage_pct == 100 else "medium" if risk.overall_risk_score is not None and feasibility.feasibility_score is not None else "low"
+    return AssessmentV2(
+        project_id=project.id,
+        generated_at=datetime.now(timezone.utc),
+        risk_assessment=risk,
+        feasibility=feasibility,
+        success_prediction=prediction,
+        swot_analysis=swot,
+        missing_information=missing,
+        assumptions=assumptions,
+        assessment_metadata=AssessmentMetadata(
+            market_analysis_schema_version=market.schema_version,
+            evidence_coverage=coverage,
+        ),
     )

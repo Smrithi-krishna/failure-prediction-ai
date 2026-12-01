@@ -1,5 +1,4 @@
 import logging
-from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from google.genai.errors import APIError
@@ -7,8 +6,8 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models import MarketAnalysis, Project
-from schemas import AnalysisResponse, ProjectCreate
-from services.gemini_service import generate_market_analysis
+from schemas import ProjectCreate
+from services.gemini_service import generate_market_analysis_v2
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -27,7 +26,7 @@ def analyse_market(project_id: int, db: Session = Depends(get_db)):
         problem_being_solved=db_project.problem_being_solved or "Not known yet",
         proposed_solution=db_project.proposed_solution or "Not known yet",
         industry=db_project.industry or "Not known yet",
-        target_customers=db_project.target_customers or "Not known yet",
+        target_customers=db_project.target_customers or "Not known yet",           # pyright: ignore[reportArgumentType]
         target_audience_description=db_project.target_audience_description or "Not known yet",
         geographic_scope=db_project.geographic_scope or "Not known yet",
         location=db_project.location,
@@ -52,77 +51,34 @@ def analyse_market(project_id: int, db: Session = Depends(get_db)):
     db.refresh(db_analysis)
 
     try:
-        raw, model_name = generate_market_analysis(project, search_results=[])
+        validated = generate_market_analysis_v2(project, project_id)
     except TimeoutError:
         logger.exception("Gemini request timed out for project %d", project_id)
         db_analysis.status = "failed"
         db_analysis.error_message = "AI analysis timed out. Please try again later."
         db.commit()
-        raise HTTPException(
-            status_code=504,
-            detail="AI analysis timed out. Please try again later.",
-        )
+        raise HTTPException(status_code=504, detail="AI analysis timed out. Please try again later.")
     except APIError as exc:
         logger.exception("Gemini API failed for project %d", project_id)
         db_analysis.status = "failed"
         db_analysis.error_message = "AI analysis is temporarily unavailable. Please try again later."
         db.commit()
         status_code = 504 if exc.code == 504 else 502
-        detail = (
-            "AI analysis timed out. Please try again later."
-            if status_code == 504
-            else "AI analysis is temporarily unavailable. Please try again later."
-        )
+        detail = "AI analysis timed out. Please try again later." if status_code == 504 else "AI analysis is temporarily unavailable. Please try again later."
         raise HTTPException(status_code=status_code, detail=detail)
     except Exception:
-        logger.exception("Gemini call failed for project %d", project_id)
+        logger.exception("MarketAnalysisV2 generation failed for project %d", project_id)
         db_analysis.status = "failed"
-        db_analysis.error_message = "AI analysis could not be generated. Please try again later."
+        db_analysis.error_message = "Market analysis could not be generated or validated."
         db.commit()
-        raise HTTPException(
-            status_code=502,
-            detail="AI analysis could not be generated. Please try again later.",
-        )
+        raise HTTPException(status_code=502, detail="AI analysis could not be generated or validated.")
 
-    raw["missing_information"] = sorted(
-        set(raw.get("missing_information", [])) | set(project.missing_fields())
-    )
-    raw["competitor_analysis"] = {
-        "status": "insufficient",
-        "status_reason": "Live competitor search is not configured; user-submitted competitors are unverified.",
-        "competitors": [],
-        "comparison": [],
-        "competitive_advantages": [],
-        "competitive_gaps": [],
-    }
-
-    warnings = []
-    try:
-        validated = AnalysisResponse(
-            project_id=project_id,
-            generated_at=datetime.now(timezone.utc).isoformat(),
-            model=model_name,
-            **raw,
-        )
-    except Exception:
-        logger.exception("Pydantic validation failed for project %d", project_id)
-        db_analysis.status = "failed"
-        db_analysis.error_message = "Analysis returned invalid data."
-        db.commit()
-        raise HTTPException(status_code=502, detail="AI analysis returned invalid data")
-
-    competitor_analysis = validated.competitor_analysis
-    if competitor_analysis.status in {"partial", "insufficient"}:
-        warnings.append(
-            f"Competitor status: {competitor_analysis.status} — "
-            f"{competitor_analysis.status_reason}"
-        )
-
-    result = validated.model_dump()
+    result = validated.model_dump(mode="json")
     db_analysis.status = "complete"
-    db_analysis.model_used = model_name
+    db_analysis.model_used = validated.model
     db_analysis.analysis_json = result
-    db_analysis.warnings = warnings or None
+    limitations = validated.quality_metadata.research_limitations
+    db_analysis.warnings = limitations or None
     try:
         db.commit()
     except Exception:

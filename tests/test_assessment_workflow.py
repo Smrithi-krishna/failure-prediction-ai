@@ -64,7 +64,7 @@ def test_risk_and_feasibility_return_insufficient_without_scores():
 
 
 def test_swot_validates_generated_json(monkeypatch):
-    payload = {key: [key] for key in ("strengths", "weaknesses", "opportunities", "threats")}
+    payload = {key: [f"{key} {index}" for index in range(3)] for key in ("strengths", "weaknesses", "opportunities", "threats")}
 
     class Models:
         def generate_content(self, **kwargs):
@@ -72,6 +72,48 @@ def test_swot_validates_generated_json(monkeypatch):
 
     monkeypatch.setattr(swot, "get_client", lambda: type("Client", (), {"models": Models()})())
     assert swot.generate_swot(Project(project_name="Example"), None) == SWOTAnalysis(**payload)
+
+
+def test_swot_prompt_uses_project_and_market_provenance(monkeypatch):
+    captured = {}
+    payload = {key: [f"{key} {index}" for index in range(3)] for key in ("strengths", "weaknesses", "opportunities", "threats")}
+
+    class Models:
+        def generate_content(self, **kwargs):
+            captured.update(kwargs)
+            return type("Response", (), {"text": json.dumps(payload)})()
+
+    project = Project(project_name="Solar Ledger", industry="Energy")
+    market = {
+        "market_analysis": {"growth_trends": [{"trend": "Trend text", "confidence": "low", "source_url": "https://example.test/trend"}]},
+        "competitor_analysis": {"status": "insufficient", "competitors": [{"name": "Unverified"}]},
+        "missing_information": ["customer_validation"],
+        "assumptions": ["Market estimate is uncertain"],
+    }
+    monkeypatch.setattr(swot, "get_client", lambda: type("Client", (), {"models": Models()})())
+
+    swot.generate_swot(project, market)
+    prompt = captured["contents"]
+    assert "Solar Ledger" in prompt
+    assert "confidence" in prompt and "https://example.test/trend" in prompt
+    assert "customer_validation" in prompt
+    assert "Market estimate is uncertain" in prompt
+    assert "competitor_analysis.status is insufficient" in prompt
+    assert "Unverified" not in prompt
+
+
+def test_swot_prompt_handles_missing_market_analysis(monkeypatch):
+    captured = {}
+    payload = {key: [f"{key} {index}" for index in range(3)] for key in ("strengths", "weaknesses", "opportunities", "threats")}
+
+    class Models:
+        def generate_content(self, **kwargs):
+            captured.update(kwargs)
+            return type("Response", (), {"text": json.dumps(payload)})()
+
+    monkeypatch.setattr(swot, "get_client", lambda: type("Client", (), {"models": Models()})())
+    swot.generate_swot(Project(project_name="Example"), None)
+    assert "No stored MarketAnalysis is available" in captured["contents"]
 
 
 def test_swot_rejects_invalid_json(monkeypatch):
@@ -84,11 +126,39 @@ def test_swot_rejects_invalid_json(monkeypatch):
         swot.generate_swot(Project(project_name="Example"), None)
 
 
-def test_swot_propagates_gemini_failure(monkeypatch):
-    def fail():
-        raise RuntimeError("offline")
+@pytest.mark.parametrize("quadrant", ["strengths", "weaknesses", "opportunities", "threats"])
+def test_swot_rejects_empty_quadrant(monkeypatch, quadrant):
+    payload = {key: [f"{key} {index}" for index in range(3)] for key in ("strengths", "weaknesses", "opportunities", "threats")}
+    payload[quadrant] = []
 
-    monkeypatch.setattr(swot, "get_client", fail)
+    class Models:
+        def generate_content(self, **kwargs):
+            return type("Response", (), {"text": json.dumps(payload)})()
+
+    monkeypatch.setattr(swot, "get_client", lambda: type("Client", (), {"models": Models()})())
+    with pytest.raises(RuntimeError, match=f"SWOT generation failed: {quadrant}"):
+        swot.generate_swot(Project(project_name="Example"), None)
+
+
+def test_swot_rejects_quadrant_with_more_than_five_points(monkeypatch):
+    payload = {key: [f"{key} {index}" for index in range(3)] for key in ("strengths", "weaknesses", "opportunities", "threats")}
+    payload["threats"] = [f"Threat {index}" for index in range(6)]
+
+    class Models:
+        def generate_content(self, **kwargs):
+            return type("Response", (), {"text": json.dumps(payload)})()
+
+    monkeypatch.setattr(swot, "get_client", lambda: type("Client", (), {"models": Models()})())
+    with pytest.raises(RuntimeError, match="SWOT generation failed: threats"):
+        swot.generate_swot(Project(project_name="Example"), None)
+
+
+def test_swot_propagates_gemini_failure(monkeypatch):
+    class Models:
+        def generate_content(self, **kwargs):
+            raise RuntimeError("offline")
+
+    monkeypatch.setattr(swot, "get_client", lambda: type("Client", (), {"models": Models()})())
     with pytest.raises(RuntimeError, match="SWOT generation failed"):
         swot.generate_swot(Project(project_name="Example"), None)
 

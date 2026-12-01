@@ -2,7 +2,7 @@
 
 Failure Prediction AI is a project analyzer. It collects a structured project profile, saves it to PostgreSQL, and uses Gemini for market analysis and SWOT generation. The Streamlit dashboard presents the results and lets teammates revisit saved projects and assessments.
 
-Milestone 1 provides market context, opportunities, challenges, missing information, assumptions, and confidence. Live competitor search is not configured, so competitor results are marked insufficient and user-entered competitors are not treated as verified.
+Milestone 1 now uses Gemini Google Search grounding to produce a versioned MarketAnalysisV2 with source metadata. The current Streamlit analysis renderer still expects the older response shape, so V2 display integration remains pending. User-entered competitors remain separate from researched competitors.
 
 ## How the app works
 
@@ -10,8 +10,8 @@ Milestone 1 provides market context, opportunities, challenges, missing informat
 2. Streamlit sends the project fields to FastAPI at `POST /projects`.
 3. FastAPI validates the request with Pydantic and stores the project in PostgreSQL.
 4. Streamlit requests `POST /projects/{project_id}/market-analysis`.
-5. The API loads the saved project, builds the existing analysis prompt, and calls Gemini using JSON response mode.
-6. FastAPI validates the generated response, stores the analysis in PostgreSQL, and returns it to Streamlit for display.
+5. The API loads the saved project. The AI service retrieves grounded evidence with Google Search, asks Gemini to extract a structured analysis, and validates the MarketAnalysisV2 result.
+6. The analysis route stores the complete versioned JSON in PostgreSQL and returns it. The current Streamlit renderer has not yet been updated for the V2 shape.
 7. Later, the **My Projects** page loads saved projects and retrieves the latest analysis with `GET /projects/{project_id}/market-analysis`.
 8. The **Risk Assessment** page sends `POST /projects/{project_id}/assessment`; the backend combines project data with the latest completed market analysis when available, generates a SWOT analysis, and saves the assessment.
 9. The page can retrieve the latest saved assessment with `GET /projects/{project_id}/assessment`.
@@ -20,15 +20,16 @@ Gemini currently uses `gemini-3.5-flash-lite`, API version `v1beta`, and a 12-se
 
 ## Milestone 2 — AI assessment
 
-The assessment workflow returns risk assessment, Gemini-generated SWOT, feasibility assessment, missing information, and assumptions. Risk and feasibility scores remain unavailable when the stored project data does not support a reliable numerical score; missing information is reported instead of inventing a score. The latest completed Milestone 1 market analysis is optional context. If SWOT generation fails or returns invalid data, the API returns an error and does not save fabricated SWOT content.
+The AI service layer includes deterministic V2 risk and feasibility scoring, an uncalibrated success index, and evidence-referenced SWOT generation. The current assessment POST/GET API still uses the V1 response and persistence path; it does not call the V2 assessment builder. V2 backend and frontend integration remain pending.
 
 ## Assessment architecture
 
-- `routers/assessments.py` exposes POST to generate an assessment and GET to retrieve the latest saved assessment.
-- `services/assessment_service.py` loads optional completed market-analysis context, coordinates assessment generation, validates the response, and persists it.
-- `services/feasibility.py` produces deterministic risk and feasibility results, leaving scores null when evidence is insufficient.
-- `services/swot.py` uses Gemini to generate SWOT content and validates it against the existing Pydantic schema.
-- `services/gemini_service.py` owns the shared Gemini client and existing Milestone 1 market-analysis generation; assessment reuses the client without duplicating that generation flow.
+- `routers/assessments.py` exposes V1 POST and GET endpoints.
+- `services/assessment_service.py` retains the V1 database-backed workflow and provides `build_assessment_v2`, which accepts project data and already-retrieved V2 JSON without database access.
+- `services/feasibility.py` contains V1 null-score behavior and deterministic V2 risk, feasibility, and success-index calculations.
+- `services/swot.py` generates and validates V1 SWOT strings and V2 evidence-referenced points.
+- `services/gemini_service.py` performs Google Search grounding and MarketAnalysisV2 generation using the shared Gemini client.
+- `services/ai_models.py` contains internal V2 validation models; shared API schemas remain backend-owned.
 
 ## Project layout
 
@@ -43,9 +44,10 @@ failure-prediction-ai/
 |   |-- analysis.py              # Market-analysis generation and retrieval
 |   `-- assessments.py           # Assessment generation and retrieval
 |-- services/
-|   |-- assessment_service.py    # Assessment orchestration and persistence
-|   |-- feasibility.py           # Deterministic risk and feasibility results
-|   |-- gemini_service.py        # Shared Gemini client and market-analysis generation
+|   |-- ai_models.py             # Internal V2 output validation
+|   |-- assessment_service.py    # V1 persistence path and V2 orchestration builder
+|   |-- feasibility.py           # V1 and deterministic V2 scoring
+|   |-- gemini_service.py        # Gemini Search grounding and market analysis
 |   `-- swot.py                  # Gemini SWOT generation and validation
 |-- frontend/
 |   |-- app.py                   # Streamlit navigation
