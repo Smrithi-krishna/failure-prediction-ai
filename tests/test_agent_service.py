@@ -1,3 +1,4 @@
+import importlib
 from copy import deepcopy
 
 import pytest
@@ -100,11 +101,6 @@ def test_real_research_graph_reuses_existing_evidence(
     context,
     monkeypatch,
 ):
-    from services.milestone3_agents import research_agent
-
-    # Import the module rather than the package's exported function.
-    import importlib
-
     research_module = importlib.import_module(
         "services.milestone3_agents.research_agent"
     )
@@ -131,3 +127,38 @@ def test_real_research_graph_reuses_existing_evidence(
     assert response.validation_status == "valid"
     assert response.result["claims"]
     assert response.result["sources_used"][0]["source_id"] == "TEST1"
+
+
+@pytest.mark.parametrize(
+    "missing_fields",
+    [
+        ("target_launch_months",),
+        ("runway_months",),
+        ("runway_months", "target_launch_months"),
+    ],
+)
+def test_finance_reports_only_missing_runway_inputs(
+    context,
+    missing_fields,
+):
+    for field in missing_fields:
+        context["project_context"][field] = None
+
+    original = deepcopy(context)
+
+    response = agent_service.answer_project_question(
+        project_id=8,
+        question="Does my runway cover launch?",
+        db=None,
+    )
+
+    assert response.status == "complete"
+    assert response.selected_agent == "finance"
+    assert response.validation_status == "valid"
+    assert response.errors == []
+
+    assert response.result["calculation_results"] == {}
+    assert response.result["calculation_table"] == []
+    assert set(response.result["missing_inputs"]) == set(missing_fields)
+    assert response.result["limitations"]
+    assert context == original
