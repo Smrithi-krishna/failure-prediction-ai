@@ -251,6 +251,44 @@ def extract_grounding_sources(response: Any) -> tuple[list[dict[str, Any]], list
     return sources, list(dict.fromkeys(queries))
 
 
+def research_question_grounded(question: str, project_context: dict[str, Any]) -> dict[str, Any]:
+    """Run a question-specific Google Search grounding request via the shared Gemini client."""
+    project = {key: project_context.get(key) for key in (
+        "industry", "geographic_scope", "location", "target_customers", "project_name",
+    ) if project_context.get(key)}
+    query = f"{question}\nProject context: {json.dumps(project, ensure_ascii=False)}"
+    try:
+        response = get_client().models.generate_content(
+            model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+            contents="Answer using Google Search. Return only claims supported by cited search evidence. " + query,
+            config=types.GenerateContentConfig(tools=[types.Tool(google_search=types.GoogleSearch())]),
+        )
+        sources, queries = extract_grounding_sources(response)
+        source_by_url = {source["url"]: source["source_id"] for source in sources}
+        claims = []
+        for candidate in getattr(response, "candidates", None) or []:
+            metadata = getattr(candidate, "grounding_metadata", None)
+            if metadata is None:
+                continue
+            chunks = getattr(metadata, "grounding_chunks", None) or []
+            for support in getattr(metadata, "grounding_supports", None) or []:
+                segment = getattr(support, "segment", None)
+                text = getattr(segment, "text", None)
+                refs = []
+                for index in getattr(support, "grounding_chunk_indices", None) or []:
+                    if 0 <= index < len(chunks):
+                        web = getattr(chunks[index], "web", None)
+                        source_id = source_by_url.get(getattr(web, "uri", None))
+                        if source_id:
+                            refs.append(source_id)
+                if text and refs:
+                    claims.append({"claim": text.strip(), "source_ids": list(dict.fromkeys(refs))})
+        return {"sources": sources, "queries": queries, "claims": claims}
+    except Exception as exc:
+        logger.exception("Grounded question research failed")
+        raise RuntimeError("Grounded question research failed.") from exc
+
+
 def _has_source_evidence(source_ids: list[str] | None, sources: list[dict[str, Any]]) -> bool:
     source_by_id = {source["source_id"]: source for source in sources}
     source_ids = source_ids or []
