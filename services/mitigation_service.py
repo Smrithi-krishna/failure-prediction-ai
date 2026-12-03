@@ -41,6 +41,37 @@ def _to_dict(data: Any) -> dict[str, Any]:
 def _extract_risks(
     assessment_data: dict[str, Any],
 ) -> list[str]:
+    v2_risk_data = assessment_data.get("risk_assessment")
+    if v2_risk_data is not None:
+        if not isinstance(v2_risk_data, dict):
+            raise MitigationServiceError(
+                "Assessment V2 risk data has an invalid structure.",
+                kind="invalid_assessment",
+            )
+
+        categories = v2_risk_data.get("categories")
+        if not isinstance(categories, dict):
+            raise MitigationServiceError(
+                "Assessment V2 risk categories are missing.",
+                kind="missing_risk_categories",
+            )
+
+        risks = [str(category).strip() for category in categories]
+        if any(not risk for risk in risks):
+            raise MitigationServiceError(
+                "Assessment V2 contains an empty risk category.",
+                kind="invalid_risk_categories",
+            )
+
+        normalized_risks = [risk.casefold() for risk in risks]
+        if len(normalized_risks) != len(set(normalized_risks)):
+            raise MitigationServiceError(
+                "Assessment V2 contains duplicate risk categories.",
+                kind="duplicate_risks",
+            )
+
+        return risks
+
     if "risk" not in assessment_data:
         raise MitigationServiceError(
             "Assessment risk data is missing.",
@@ -213,6 +244,8 @@ def generate_mitigations(
     - invalid_assessment
     - missing_risk_factors
     - invalid_risk_factors
+    - missing_risk_categories
+    - invalid_risk_categories
     - duplicate_risks
     - configuration
     - timeout

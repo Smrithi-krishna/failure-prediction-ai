@@ -10,22 +10,61 @@ from services.ai_models import MarketAnalysisV2
 def test_grounding_metadata_becomes_source_records_and_queries():
     response = SimpleNamespace(
         text="Energy storage market grew",
-        candidates=[SimpleNamespace(grounding_metadata=SimpleNamespace(
-            web_search_queries=["energy storage market"],
-            grounding_chunks=[SimpleNamespace(web=SimpleNamespace(
-                title="Market report", uri="https://example.org/report", domain="Example"
-            ))],
-            grounding_supports=[SimpleNamespace(
-                grounding_chunk_indices=[0],
-                segment=SimpleNamespace(text="Annual market growth was reported."),
-            )],
-        ))],
+        candidates=[
+            SimpleNamespace(
+                grounding_metadata=SimpleNamespace(
+                    web_search_queries=["energy storage market"],
+                    grounding_chunks=[
+                        SimpleNamespace(
+                            web=SimpleNamespace(
+                                title="Market report",
+                                uri="https://example.org/report",
+                                domain="Example",
+                            )
+                        )
+                    ],
+                    grounding_supports=[
+                        SimpleNamespace(
+                            grounding_chunk_indices=[0],
+                            segment=SimpleNamespace(
+                                text="Annual market growth was reported."
+                            ),
+                        )
+                    ],
+                )
+            )
+        ],
     )
+
     sources, queries = gemini_service.extract_grounding_sources(response)
+
     assert sources[0]["url"] == "https://example.org/report"
-    assert sources[0]["supporting_excerpt"] == "Annual market growth was reported."
+    assert sources[0]["supporting_excerpt"] == (
+        "Annual market growth was reported."
+    )
     assert sources[0]["publisher"] == "Example"
     assert queries == ["energy storage market"]
+
+
+def test_v2_research_timeout_is_reported_as_timeout(monkeypatch):
+    class Models:
+        def generate_content(self, **kwargs):
+            raise TimeoutError("research timed out")
+
+    monkeypatch.setattr(
+        gemini_service,
+        "get_research_client",
+        lambda: SimpleNamespace(models=Models()),
+    )
+
+    with pytest.raises(
+        TimeoutError,
+        match="market research timed out",
+    ):
+        gemini_service.generate_market_analysis_v2(
+            SimpleNamespace(industry="Energy"),
+            8,
+        )
 
 
 def test_market_v2_rejects_unknown_source_references():
@@ -96,7 +135,7 @@ def test_market_generation_uses_actual_grounding_sources(monkeypatch):
             self.calls += 1
             return retrieval if self.calls == 1 else SimpleNamespace(text=__import__("json").dumps(structured))
     models = Models()
-    monkeypatch.setattr(gemini_service, "get_client", lambda: SimpleNamespace(models=models))
+    monkeypatch.setattr(gemini_service, "get_research_client", lambda: SimpleNamespace(models=models))
     result = gemini_service.generate_market_analysis_v2(SimpleNamespace(industry="Energy", known_competitors=["Submitted Co"]), 8)
     assert models.calls == 2
     assert str(result.quality_metadata.sources[0].url) == "https://example.org/report"
@@ -130,7 +169,7 @@ def _generate_market_with_payload(monkeypatch, structured, source_count):
         def generate_content(self, **_kwargs):
             self.calls += 1
             return retrieval if self.calls == 1 else SimpleNamespace(text=__import__("json").dumps(structured))
-    monkeypatch.setattr(gemini_service, "get_client", lambda: SimpleNamespace(models=Models()))
+    monkeypatch.setattr(gemini_service, "get_research_client", lambda: SimpleNamespace(models=Models()))
     return gemini_service.generate_market_analysis_v2(SimpleNamespace(industry="Energy"), 8)
 
 
@@ -396,7 +435,7 @@ def test_empty_grounding_returns_unavailable_without_fabricated_sources(monkeypa
     class Models:
         def generate_content(self, **kwargs):
             return SimpleNamespace(text="Narrative without grounding metadata", candidates=[])
-    monkeypatch.setattr(gemini_service, "get_client", lambda: SimpleNamespace(models=Models()))
+    monkeypatch.setattr(gemini_service, "get_research_client", lambda: SimpleNamespace(models=Models()))
     result = gemini_service.generate_market_analysis_v2(SimpleNamespace(industry="Energy"), 2)
     assert result.research_status == "unavailable"
     assert result.quality_metadata.sources == []
@@ -415,7 +454,7 @@ def test_market_generation_handles_malformed_and_failed_extraction(monkeypatch, 
         def generate_content(self, **_kwargs):
             self.calls += 1
             return retrieval if self.calls == 1 else bad_response
-    monkeypatch.setattr(gemini_service, "get_client", lambda: SimpleNamespace(models=Models()))
+    monkeypatch.setattr(gemini_service, "get_research_client", lambda: SimpleNamespace(models=Models()))
     with pytest.raises((RuntimeError, APIError)):
         gemini_service.generate_market_analysis_v2(SimpleNamespace(industry="Energy"), 1)
 

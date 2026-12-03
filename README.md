@@ -2,7 +2,7 @@
 
 Failure Prediction AI is a project analyzer. It collects a structured project profile, saves it to PostgreSQL, and uses Gemini for market analysis and SWOT generation. The Streamlit dashboard presents the results and lets teammates revisit saved projects and assessments.
 
-Milestone 1 now uses Gemini Google Search grounding to produce a versioned MarketAnalysisV2 with source metadata. The current Streamlit analysis renderer still expects the older response shape, so V2 display integration remains pending. User-entered competitors remain separate from researched competitors.
+Milestone 1 now uses Gemini Google Search grounding to produce a versioned MarketAnalysisV2 with source metadata. User-entered competitors remain separate from researched competitors. V2 assessment and Milestone 3 consume the saved versioned results.
 
 ## How the app works
 
@@ -11,20 +11,20 @@ Milestone 1 now uses Gemini Google Search grounding to produce a versioned Marke
 3. FastAPI validates the request with Pydantic and stores the project in PostgreSQL.
 4. Streamlit requests `POST /projects/{project_id}/market-analysis`.
 5. The API loads the saved project. The AI service retrieves grounded evidence with Google Search, asks Gemini to extract a structured analysis, and validates the MarketAnalysisV2 result.
-6. The analysis route stores the complete versioned JSON in PostgreSQL and returns it. The current Streamlit renderer has not yet been updated for the V2 shape.
+6. The analysis route stores the complete versioned JSON in PostgreSQL and returns it.
 7. Later, the **My Projects** page loads saved projects and retrieves the latest analysis with `GET /projects/{project_id}/market-analysis`.
 8. The **Risk Assessment** page sends `POST /projects/{project_id}/assessment`; the backend combines project data with the latest completed market analysis when available, generates a SWOT analysis, and saves the assessment.
 9. The page can retrieve the latest saved assessment with `GET /projects/{project_id}/assessment`.
 
-Gemini currently uses `gemini-3.5-flash-lite`, API version `v1beta`, and a 12-second SDK timeout. Analysis generation can fail if the upstream service is unavailable or slow; failed analyses can be manually retried from **My Projects**.
+Gemini uses `gemini-3.5-flash-lite` and API version `v1beta`. Normal calls use `GEMINI_TIMEOUT_MS` (12 seconds by default); search-grounded V2 research uses `GEMINI_RESEARCH_TIMEOUT_MS` (60 seconds by default). Failed analyses can be manually retried from **My Projects**.
 
 ## Milestone 2 — AI assessment
 
-The AI service layer includes deterministic V2 risk and feasibility scoring, an uncalibrated success index, and evidence-referenced SWOT generation. The current assessment POST/GET API still uses the V1 response and persistence path; it does not call the V2 assessment builder. V2 backend and frontend integration remain pending.
+The AI service layer includes deterministic V2 risk and feasibility scoring, an uncalibrated success index, and evidence-referenced SWOT generation. V2 assessment is exposed through `/v2/projects/{project_id}/assessment` and is stored separately from V1. Milestone 3 uses the latest V2 assessment for strategic recommendations and risk mitigations.
 
 ## Assessment architecture
 
-- `routers/assessments.py` exposes V1 POST and GET endpoints.
+- `routers/assessments.py` exposes V1 and V2 POST and GET endpoints.
 - `services/assessment_service.py` retains the V1 database-backed workflow and provides `build_assessment_v2`, which accepts project data and already-retrieved V2 JSON without database access.
 - `services/feasibility.py` contains V1 null-score behavior and deterministic V2 risk, feasibility, and success-index calculations.
 - `services/swot.py` generates and validates V1 SWOT strings and V2 evidence-referenced points.
@@ -147,6 +147,9 @@ The form preserves separate statuses for unknown budget, runway, and competitor 
 | `GET` | `/projects/{project_id}/market-analysis` | Retrieve the latest saved analysis |
 | `POST` | `/projects/{project_id}/assessment` | Generate and save an assessment |
 | `GET` | `/projects/{project_id}/assessment` | Retrieve the latest saved assessment |
+| `POST` | `/v2/projects/{project_id}/assessment` | Generate and save an AssessmentV2 snapshot |
+| `GET` | `/v2/projects/{project_id}/assessment` | Retrieve the latest AssessmentV2 snapshot |
+| `POST` | `/milestone3/projects/{project_id}/recommendations-mitigations` | Generate V2-based recommendations and mitigations |
 
 ## Tests and checks
 

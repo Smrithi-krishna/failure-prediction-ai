@@ -23,22 +23,84 @@ logger = logging.getLogger(__name__)
 load_dotenv()
 
 _client: genai.Client | None = None
+_research_client: genai.Client | None = None
+
+DEFAULT_GEMINI_TIMEOUT_MS = 12_000
+DEFAULT_RESEARCH_TIMEOUT_MS = 60_000
+TIMEOUT_EXCEPTION_NAMES = {
+    "TimeoutException",
+    "ConnectTimeout",
+    "ReadTimeout",
+    "WriteTimeout",
+    "PoolTimeout",
+}
+
+
+def _timeout_from_env(name: str, default: int) -> int:
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return default
+
+    try:
+        timeout_ms = int(value)
+    except ValueError as exc:
+        raise RuntimeError(
+            f"{name} must be a positive integer in milliseconds."
+        ) from exc
+
+    if timeout_ms <= 0:
+        raise RuntimeError(
+            f"{name} must be a positive integer in milliseconds."
+        )
+
+    return timeout_ms
+
+
+def _create_client(timeout_ms: int) -> genai.Client:
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is not set. Add it to .env.")
+
+    return genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(
+            timeout=timeout_ms,
+            api_version="v1beta",
+        ),
+    )
 
 
 def get_client() -> genai.Client:
     global _client
     if _client is None:
-        api_key = os.getenv("GEMINI_API_KEY")
-        if not api_key:
-            raise RuntimeError("GEMINI_API_KEY is not set. Add it to .env.")
-        _client = genai.Client(
-            api_key=api_key,
-            http_options=types.HttpOptions(
-                timeout=12_000,
-                api_version="v1beta",
-            ),
+        _client = _create_client(
+            _timeout_from_env(
+                "GEMINI_TIMEOUT_MS",
+                DEFAULT_GEMINI_TIMEOUT_MS,
+            )
         )
     return _client
+
+
+def get_research_client() -> genai.Client:
+    """Return a separately configured client for search-grounded research."""
+    global _research_client
+    if _research_client is None:
+        _research_client = _create_client(
+            _timeout_from_env(
+                "GEMINI_RESEARCH_TIMEOUT_MS",
+                DEFAULT_RESEARCH_TIMEOUT_MS,
+            )
+        )
+    return _research_client
+
+
+def _is_timeout_exception(exc: BaseException) -> bool:
+    return isinstance(exc, TimeoutError) or exc.__class__.__name__ in TIMEOUT_EXCEPTION_NAMES
+
+
+def _is_timeout_api_error(exc: BaseException) -> bool:
+    return isinstance(exc, APIError) and getattr(exc, "code", None) in {408, 504}
 
 
 def build_prompt(project: ProjectCreate, search_results: list[dict]) -> str:
@@ -483,7 +545,7 @@ def _unavailable_market_analysis(project_id: int, model_name: str, reason: str) 
 
 def generate_market_analysis_v2(project: Any, project_id: int) -> MarketAnalysisV2:
     """Retrieve grounded web evidence, then extract a versioned analysis from it."""
-    client = get_client()
+    client = get_research_client()
     model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     queries = build_research_queries(project)
     project_data = project.model_dump() if hasattr(project, "model_dump") else {
@@ -492,6 +554,8 @@ def generate_market_analysis_v2(project: Any, project_id: int) -> MarketAnalysis
             "proposed_solution", "industry", "target_customers", "target_audience_description",
             "geographic_scope", "location", "business_model", "budget", "budget_currency",
             "budget_status", "runway_months", "runway_status", "known_competitors", "competitors_status",
+            "current_stage", "team_size", "team_roles_covered", "founder_commitment",
+            "target_launch_months",
         )
     }
     try:
@@ -501,7 +565,16 @@ def generate_market_analysis_v2(project: Any, project_id: int) -> MarketAnalysis
             config=types.GenerateContentConfig(tools=[types.Tool(google_search=types.GoogleSearch())]),
         )
         sources, retrieved_queries = extract_grounding_sources(retrieval)
+    except (TimeoutError, APIError) as exc:
+        if _is_timeout_exception(exc) or _is_timeout_api_error(exc):
+            logger.exception("Market research retrieval timed out")
+            raise TimeoutError("Gemini market research timed out.") from exc
+        logger.warning("Market research retrieval failed: %s", exc)
+        return _unavailable_market_analysis(project_id, model_name, "Google Search grounding failed or returned no retrievable metadata.")
     except Exception as exc:
+        if _is_timeout_exception(exc):
+            logger.exception("Market research retrieval timed out")
+            raise TimeoutError("Gemini market research timed out.") from exc
         logger.warning("Market research retrieval unavailable: %s", exc)
         return _unavailable_market_analysis(project_id, model_name, "Google Search grounding failed or returned no retrievable metadata.")
     if not sources:
@@ -589,9 +662,9 @@ Retrieved evidence text: {getattr(retrieval, 'text', None) or ''}
             )
         return MarketAnalysisV2.model_validate(validated_payload)
     except Exception as exc:
-        if isinstance(exc, (TimeoutError, APIError)):
-            raise
-        if exc.__class__.__name__ in {"TimeoutException", "ConnectTimeout", "ReadTimeout", "WriteTimeout", "PoolTimeout"}:
+        if _is_timeout_exception(exc) or _is_timeout_api_error(exc):
             raise TimeoutError("Gemini analysis timed out.") from exc
+        if isinstance(exc, APIError):
+            raise
         logger.exception("MarketAnalysisV2 extraction or validation failed")
         raise RuntimeError("Market Analysis V2 generation failed.") from exc
