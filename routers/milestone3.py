@@ -1,8 +1,18 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import MarketAnalysis, Project, ProjectAssessment
+from models import (
+    MarketAnalysis,
+    Milestone3AIResult,
+    Project,
+    ProjectAssessmentV2,
+)
+from schemas_recommendations import MitigationResult, RecommendationResult
+from services.ai_models import AssessmentV2
 from services.mitigation_service import (
     MitigationServiceError,
     generate_mitigations,
@@ -17,6 +27,7 @@ router = APIRouter(
     prefix="/milestone3",
     tags=["Milestone 3"],
 )
+logger = logging.getLogger(__name__)
 
 
 def build_project_data(project: Project) -> dict:
@@ -41,34 +52,39 @@ def build_project_data(project: Project) -> dict:
         "runway_status": project.runway_status,
         "known_competitors": project.known_competitors or [],
         "competitors_status": project.competitors_status,
+        "current_stage": project.current_stage,
+        "team_size": project.team_size,
+        "team_roles_covered": project.team_roles_covered,
+        "founder_commitment": project.founder_commitment,
+        "target_launch_months": project.target_launch_months,
     }
 
 
 def build_assessment_data(
-    assessment: ProjectAssessment,
+    assessment: ProjectAssessmentV2,
 ) -> dict:
-    return {
-        "risk": {
-            "score": assessment.risk_score,
-            "level": assessment.risk_level,
-            "factors": assessment.risk_factors,
-            "explanation": assessment.risk_explanation,
-        },
-        "swot": assessment.swot_analysis,
-        "feasibility": {
-            "score": assessment.feasibility_score,
-            "verdict": assessment.feasibility_verdict,
-            "explanation": assessment.feasibility_explanation,
-            "constraints": assessment.feasibility_constraints,
-        },
-        "missing_information": (
-            assessment.missing_information
-        ),
-        "assumptions": assessment.assumptions,
-    }
+    """Return the complete validated V2 result without flattening it."""
+    if not isinstance(assessment.result_json, dict):
+        raise ValueError("The saved V2 assessment payload is not an object.")
+
+    try:
+        result = AssessmentV2.model_validate(assessment.result_json)
+    except ValidationError as exc:
+        raise ValueError("The saved V2 assessment payload is invalid.") from exc
+
+    data = result.model_dump(mode="json")
+    data["assessment_id"] = assessment.id
+    data["created_at"] = (
+        assessment.created_at.isoformat()
+        if assessment.created_at is not None
+        else None
+    )
+    return data
 
 
-@router.post("/projects/{project_id}/ai-analysis")
+@router.post(
+    "/projects/{project_id}/recommendations-mitigations",
+)
 def generate_project_ai_analysis(
     project_id: int,
     db: Session = Depends(get_db),
@@ -82,13 +98,13 @@ def generate_project_ai_analysis(
         )
 
     assessment = (
-        db.query(ProjectAssessment)
+        db.query(ProjectAssessmentV2)
         .filter(
-            ProjectAssessment.project_id == project_id
+            ProjectAssessmentV2.project_id == project_id
         )
         .order_by(
-            ProjectAssessment.created_at.desc(),
-            ProjectAssessment.id.desc(),
+            ProjectAssessmentV2.created_at.desc(),
+            ProjectAssessmentV2.id.desc(),
         )
         .first()
     )
@@ -97,13 +113,13 @@ def generate_project_ai_analysis(
         raise HTTPException(
             status_code=400,
             detail=(
-                "No assessment found. "
-                "Complete the assessment before "
+                "No V2 assessment found. "
+                f"Complete /v2/projects/{project_id}/assessment before "
                 "generating Milestone 3 results."
             ),
         )
 
-    market_analysis = (
+    market_analysis_candidates = (
         db.query(MarketAnalysis)
         .filter(
             MarketAnalysis.project_id == project_id,
@@ -113,19 +129,42 @@ def generate_project_ai_analysis(
             MarketAnalysis.created_at.desc(),
             MarketAnalysis.id.desc(),
         )
-        .first()
+        .all()
+    )
+
+    market_analysis = next(
+        (
+            candidate
+            for candidate in market_analysis_candidates
+            if (
+                isinstance(candidate.analysis_json, dict)
+                and candidate.analysis_json.get("schema_version") == "2.0"
+            )
+        ),
+        None,
     )
 
     if market_analysis is None:
         raise HTTPException(
             status_code=400,
             detail=(
-                "No completed market analysis found."
+                "No completed V2 market analysis found. "
+                "Generate a new V2 market analysis first."
             ),
         )
 
     project_data = build_project_data(project)
-    assessment_data = build_assessment_data(assessment)
+    try:
+        assessment_data = build_assessment_data(assessment)
+    except ValueError as exc:
+        logger.exception(
+            "Stored V2 assessment is invalid for project %d",
+            project_id,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="The saved V2 assessment has an invalid format.",
+        ) from exc
     market_data = market_analysis.analysis_json or {}
 
     try:
@@ -165,9 +204,93 @@ def generate_project_ai_analysis(
             ),
         ) from error
 
+    saved_result = Milestone3AIResult(
+        project_id=project_id,
+        assessment_id=assessment.id,
+        recommendations_json=recommendations,
+        mitigations_json=mitigations,
+    )
+
+    try:
+        db.add(saved_result)
+        db.commit()
+        db.refresh(saved_result)
+    except Exception as exc:
+        db.rollback()
+        logger.exception(
+            "Failed to save Milestone 3 result for project %d",
+            project_id,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Milestone 3 result could not be saved.",
+        ) from exc
+
     return {
         "project_id": project_id,
         "status": "success",
+        "analysis_id": saved_result.id,
+        "assessment_id": assessment.id,
+        "created_at": saved_result.created_at,
+        "recommendations": recommendations,
+        "mitigations": mitigations,
+    }
+
+
+@router.get(
+    "/projects/{project_id}/recommendations-mitigations",
+)
+def get_project_ai_analysis(
+    project_id: int,
+    db: Session = Depends(get_db),
+):
+    project = db.get(Project, project_id)
+
+    if project is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Project not found",
+        )
+
+    saved_result = (
+        db.query(Milestone3AIResult)
+        .filter(Milestone3AIResult.project_id == project_id)
+        .order_by(
+            Milestone3AIResult.created_at.desc(),
+            Milestone3AIResult.id.desc(),
+        )
+        .first()
+    )
+
+    if saved_result is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No Milestone 3 analysis found for this project.",
+        )
+
+    try:
+        recommendations = RecommendationResult.model_validate(
+            saved_result.recommendations_json
+        ).model_dump()
+        mitigations = MitigationResult.model_validate(
+            saved_result.mitigations_json
+        ).model_dump()
+    except ValidationError as exc:
+        logger.exception(
+            "Stored Milestone 3 result is invalid for project %d",
+            project_id,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="The saved Milestone 3 result has an invalid format.",
+        ) from exc
+
+    return {
+        "project_id": project_id,
+        "status": "success",
+        "analysis_id": saved_result.id,
+        "assessment_id": saved_result.assessment_id,
+        "created_at": saved_result.created_at,
         "recommendations": recommendations,
         "mitigations": mitigations,
     }

@@ -156,3 +156,26 @@ class ProjectAssessmentV2(Base):
     project: Mapped["Project"] = relationship(
         back_populates="assessments_v2"
     )
+
+
+class Milestone3AIResult(Base):
+    """Persisted recommendation and mitigation results for Milestone 3."""
+
+    __tablename__ = "milestone3_ai_results"
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id"), nullable=False, index=True
+    )
+    assessment_id: Mapped[int] = mapped_column(
+        ForeignKey("project_assessments_v2.id"), nullable=False, index=True
+    )
+    recommendations_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False
+    )
+    mitigations_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        server_default=func.now()
+    )

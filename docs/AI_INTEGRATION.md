@@ -1,6 +1,6 @@
 # AI Integration and Team Handoff
 
-This guide describes what the AI services currently do and the minimum work left to complete Milestones 1 and 2. Exact scoring behavior is in [`SCORING_RUBRIC_V1.md`](SCORING_RUBRIC_V1.md).
+This guide describes the V2 AI services and the integration contract used by Milestones 1-3. Exact scoring behavior is in [`SCORING_RUBRIC_V1.md`](SCORING_RUBRIC_V1.md).
 
 ## A. AI files I implemented
 
@@ -48,7 +48,7 @@ This guide describes what the AI services currently do and the minimum work left
 ### `tests/test_assessment_workflow.py`
 
 - Covers the current V1 assessment workflow, SWOT validation/failure, persistence rollback, and POST/GET behavior.
-- It does not show that the current assessment API is connected to AssessmentV2.
+- `tests/test_backend_v2.py` covers the V2 assessment POST/GET persistence path.
 
 ## B. Current AI pipeline
 
@@ -56,13 +56,13 @@ This guide describes what the AI services currently do and the minimum work left
 
 The analysis POST currently calls the Gemini service. It uses project information to construct Google Search grounding queries, captures grounding sources, and asks Gemini to structure findings as MarketAnalysisV2. Internal Pydantic validation checks the output and its evidence references. Unsupported numerical market values remain null. The existing route saves the complete JSON in `MarketAnalysis.analysis_json` and its GET returns the latest stored JSON.
 
-Research is labelled complete only when source-linked evidence covers market size, growth, opportunities, challenges, competitor analysis, and all four domain signals. Unsupported values remain unknown/null and uncovered sections are reported. Source IDs are checked against the result's source registry; source-linked excerpts are used when measuring section coverage. Live research has not been verified, and the frontend renderer still expects the older Market Analysis shape.
+Research is labelled complete only when source-linked evidence covers market size, growth, opportunities, challenges, competitor analysis, and all four domain signals. Unsupported values remain unknown/null and uncovered sections are reported. Source IDs are checked against the result's source registry; source-linked excerpts are used when measuring section coverage. The search-grounded researcher uses a separate client and timeout (`GEMINI_RESEARCH_TIMEOUT_MS`, default 60 seconds); normal Gemini calls retain the shorter default timeout.
 
 ### Milestone 2 — Assessment
 
 The V2 builder accepts project data and MarketAnalysisV2 JSON supplied by the backend. It calculates risk and feasibility deterministically, calculates a success index only when both aggregates meet coverage requirements, and asks Gemini for validated SWOT points. Missing fields and insufficient evidence remain missing or null.
 
-The current assessment POST/GET API still uses V1 and does not call the V2 builder. The complete AssessmentV2 is not persisted or retrievable through the API yet.
+The V2 assessment API is connected through `POST /v2/projects/{project_id}/assessment` and `GET /v2/projects/{project_id}/assessment`. It stores immutable `AssessmentV2` snapshots in `project_assessments_v2`. The V1 POST/GET API remains available for existing records.
 
 ## C. Backend work required
 
@@ -70,16 +70,16 @@ The current assessment POST/GET API still uses V1 and does not call the V2 build
 2. Update Project request/response schemas and API handling to accept and return these values.
 3. Finish the Market Analysis API contract: its POST already calls the V2 generator; expose the complete V2 response without converting it to V1.
 4. Keep the complete versioned MarketAnalysisV2 in the existing JSON result field and preserve it through GET. Add explicit V1/V2 handling without reinterpreting legacy records.
-5. Connect `assessment_service.build_assessment_v2` to the assessment API. The current API still uses V1 behavior.
-6. Implement assessment POST and GET for the complete versioned AssessmentV2 result.
-7. Return risk, feasibility, success index, SWOT, evidence, source references, missing information, assumptions, and other output metadata.
-8. Handle missing, failed, legacy, or incompatible Market Analysis safely; preserve existing V1 records and behavior during transition.
+5. Keep the V2 assessment API and its migration applied in each environment.
+6. Return risk, feasibility, success index, SWOT, evidence, source references, missing information, assumptions, and other output metadata.
+7. Handle missing, failed, legacy, or incompatible Market Analysis safely; preserve existing V1 records and behavior during transition.
+8. Connect Milestone 3 to the latest V2 assessment snapshot; do not flatten V2 category evidence into V1 risk strings.
 
 ## D. Database work required
 
 - Add the five new fields to the existing Project SQLAlchemy model and create/apply the required migration.
 - The existing MarketAnalysis JSON result field already stores the complete V2 payload. Keep using it and preserve the full payload through retrieval; a new table is not needed for this result.
-- Ensure the existing ProjectAssessment storage can retain and return the complete versioned AssessmentV2; its current fields store only the V1 result.
+- Use `ProjectAssessmentV2` for complete versioned AssessmentV2 snapshots; `ProjectAssessment` remains the V1 storage path.
 - Preserve existing records and V1 compatibility. Use the current JSON-based structure where suitable; separate tables for nested results are not required by the AI service.
 
 ## E. Frontend work required
@@ -114,4 +114,4 @@ Perfect scoring accuracy, polished UI, extra infrastructure, and architectural r
 | Frontend | Frontend teammate | Add the five inputs and display saved V2 analysis/assessment, including null and partial results. |
 | Full integration testing | Team | Test project submission through saved-result retrieval, including basic failure and missing-input cases; run a live Gemini/Search check. |
 
-The AI service layer is ready for backend connection, but Milestones 1 and 2 are not yet complete end to end. Finish the listed API, database, and frontend connections, then verify the full flow before starting Milestone 3.
+The V2 AI and backend path is connected. Milestone 3 now consumes the latest V2 assessment and passes the complete category-level scores, statuses, evidence references, and missing information into recommendation and mitigation generation. Frontend V2 rendering and full live end-to-end verification remain team integration work.

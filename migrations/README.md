@@ -41,3 +41,19 @@ psql "$env:DEV_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/001_add_assessment
 ```
 
 The down migration drops only `project_assessments_v2` and the five nullable V2 input columns. It does not modify `project_assessments`, `market_analysis`, or existing V1 data.
+
+## Milestone 3 result storage
+
+Apply the Milestone 3 migration after the AssessmentV2 migration:
+
+```powershell
+psql "$env:DEV_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/002_add_milestone3_storage.sql
+```
+
+This creates `milestone3_ai_results`, which stores the latest generated recommendations and mitigations for each project. The Milestone 3 GET endpoint reads this table and does not call Gemini again.
+
+Rollback, only when deleting saved Milestone 3 results is acceptable:
+
+```powershell
+psql "$env:DEV_DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/002_add_milestone3_storage_down.sql
+```
