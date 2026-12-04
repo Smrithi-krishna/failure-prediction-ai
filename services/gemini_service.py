@@ -66,6 +66,12 @@ def _create_client(timeout_ms: int) -> genai.Client:
         http_options=types.HttpOptions(
             timeout=timeout_ms,
             api_version="v1beta",
+            retry_options=types.HttpRetryOptions(
+                attempts=3,
+                initial_delay=0.5,
+                max_delay=2.0,
+                http_status_codes=[503],
+            ),
         ),
     )
 
