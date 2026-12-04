@@ -23,7 +23,7 @@ def _market():
 
 
 def test_research_answers_from_relevant_existing_v2_evidence(monkeypatch):
-    monkeypatch.setattr(research_module, "research_question_grounded", lambda *_: pytest.fail("unexpected search"))
+    monkeypatch.setattr(research_module, "research_question", lambda *_: pytest.fail("unexpected fallback"))
     result = research_agent("What opportunities exist in clean energy?", {}, _market())
     assert result.status == "complete"
     assert result.claims[0].source_ids == ["S1"]
@@ -31,63 +31,46 @@ def test_research_answers_from_relevant_existing_v2_evidence(monkeypatch):
 
 
 def test_irrelevant_existing_evidence_triggers_grounded_fallback(monkeypatch):
-    monkeypatch.setattr(research_module, "research_question_grounded", lambda *_: {
-        "sources": [{"source_id": "S2", "title": "Regulation", "url": "https://example.org/rule",
-                     "supporting_excerpt": "A licensing rule applies."}],
-        "claims": [{"claim": "A licensing rule applies.", "source_ids": ["S2"]}],
-    })
+    monkeypatch.setattr(research_module, "research_question", lambda *_: "A licensing rule may apply.")
     result = research_agent("What regulations apply?", {}, _market())
-    assert result.status == "complete"
-    assert result.claims[0].source_ids == ["S2"]
+    assert result.status == "ungrounded"
+    assert result.claims == [] and result.sources_used == []
+    assert "unverified" in result.answer
 
 
 def test_fallback_rejects_nonexistent_source_ids_and_unsupported_claims(monkeypatch):
-    monkeypatch.setattr(research_module, "research_question_grounded", lambda *_: {
-        "sources": [], "claims": [
-            {"claim": "Unsupported assertion", "source_ids": []},
-            {"claim": "Bad citation", "source_ids": ["MISSING"]},
-        ],
-    })
+    monkeypatch.setattr(research_module, "research_question", lambda *_: "An unverified response.")
     result = research_agent("What regulations apply?", {}, None)
-    assert result.status == "insufficient_information"
+    assert result.status == "ungrounded"
     assert result.claims == [] and result.sources_used == []
 
 
 def test_empty_or_failed_grounded_research_is_explicit(monkeypatch):
-    monkeypatch.setattr(research_module, "research_question_grounded", lambda *_: {"sources": [], "claims": []})
+    monkeypatch.setattr(research_module, "research_question", lambda *_: " ")
     empty = research_agent("Who are competitors?", {}, None)
-    assert empty.status == "insufficient_information"
-    monkeypatch.setattr(research_module, "research_question_grounded", lambda *_: (_ for _ in ()).throw(RuntimeError()))
+    assert empty.status == "error"
+    monkeypatch.setattr(research_module, "research_question", lambda *_: (_ for _ in ()).throw(RuntimeError()))
     failed = research_agent("Who are competitors?", {}, None)
     assert failed.status == "error"
 
 
-def test_grounded_helper_uses_shared_client_and_returns_supported_segments(monkeypatch):
-    response = SimpleNamespace(candidates=[SimpleNamespace(grounding_metadata=SimpleNamespace(
-        web_search_queries=["regulation"],
-        grounding_chunks=[SimpleNamespace(web=SimpleNamespace(uri="https://example.org/law", title="Law", domain="Example"))],
-        grounding_supports=[SimpleNamespace(grounding_chunk_indices=[0],
-            segment=SimpleNamespace(text="The cited rule applies."))],
-    ))])
+def test_research_helper_uses_ordinary_generation_without_search_tool(monkeypatch):
+    response = SimpleNamespace(text="An answer from supplied context.")
     class Models:
-        def generate_content(self, **_kwargs):
+        def generate_content(self, **kwargs):
+            assert "tools" not in kwargs
             return response
     monkeypatch.setattr(gemini_service, "get_client", lambda: SimpleNamespace(models=Models()))
-    result = gemini_service.research_question_grounded("What regulations apply?", {"industry": "energy"})
-    assert result["claims"] == [{"claim": "The cited rule applies.", "source_ids": ["S1"]}]
-    assert result["sources"][0]["source_id"] == "S1"
+    result = gemini_service.research_question("What regulations apply?", {"industry": "energy"})
+    assert result == "An answer from supplied context."
 
 
 def test_graph_executes_research_route(monkeypatch):
-    monkeypatch.setattr(research_module, "research_question_grounded", lambda *_: {
-        "sources": [{"source_id": "S1", "title": "Policy", "url": "https://example.org/policy",
-                     "supporting_excerpt": "A cited rule."}],
-        "claims": [{"claim": "A cited rule.", "source_ids": ["S1"]}],
-    })
+    monkeypatch.setattr(research_module, "research_question", lambda *_: "An unverified policy answer.")
     result = build_agent_graph().invoke({"question": "What regulations apply?", "project_id": 1,
                                          "project_context": {}, "market_analysis": None})
     assert result["selected_agent"] == "research"
-    assert result["agent_output"].claims[0].source_ids == ["S1"]
+    assert result["agent_output"].status == "ungrounded"
 
 
 import pytest

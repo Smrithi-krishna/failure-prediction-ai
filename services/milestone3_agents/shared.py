@@ -40,6 +40,7 @@ class ResearchOutput(BaseModel):
     limitations: list[str] = Field(default_factory=list)
     status: Literal[
         "complete",
+        "ungrounded",
         "partial",
         "insufficient_information",
         "error",
@@ -426,6 +427,12 @@ def _validate_research(
         raise ValueError(
             "Complete Research output requires at least one sourced claim"
         )
+
+    if output.status == "ungrounded":
+        if output.claims or output.sources_used:
+            raise ValueError("Ungrounded Research output cannot include claims or sources")
+        if not output.limitations:
+            raise ValueError("Ungrounded Research output must disclose its limitation")
 
     if (
         output.status in {"partial", "insufficient_information"}

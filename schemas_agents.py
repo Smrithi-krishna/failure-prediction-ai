@@ -29,6 +29,7 @@ class AgentQuestionResponse(BaseModel):
 
     status: Literal[
         "complete",
+        "ungrounded",
         "ambiguous",
         "error",
     ]

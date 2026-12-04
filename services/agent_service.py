@@ -97,7 +97,7 @@ def answer_project_question(
             assessment_id=context["assessment_id"],
             market_analysis_id=context["market_analysis_id"],
             selected_agent=selected,
-            status="complete",
+            status=("ungrounded" if selected == "research" and payload.get("status") == "ungrounded" else "complete"),
             validation_status="valid",
             result=payload,
             limitations=payload.get("limitations", []),
@@ -113,4 +113,4 @@ def answer_project_question(
         raise AgentExecutionError(
             "Agent execution could not be completed."
         ) from exc
-    
+

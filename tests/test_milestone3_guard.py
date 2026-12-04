@@ -50,6 +50,14 @@ def test_guard_rejects_research_claim_without_supporting_excerpt():
     assert result["validation_status"] == "invalid"
 
 
+def test_guard_accepts_ungrounded_research_without_sources():
+    output = ResearchOutput(answer="AI-generated, unverified: Consider the supplied context.",
+                            limitations=["Not externally verified."], status="ungrounded")
+    assert guard_node(_base(output, "research"))["validation_status"] == "valid"
+    fabricated = output.model_copy(update={"claims": [{"claim": "Fake citation", "source_ids": ["S1"]}]})
+    assert guard_node(_base(fabricated, "research"))["agent_status"] == "error"
+
+
 def test_guard_rejects_what_if_changed_scores_that_do_not_match_calculation():
     output = WhatIfOutput(answer="Changed.", applied_modifications={"runway_months": 12},
         before_scores={"overall_risk_score": 55, "feasibility_score": 60, "success_probability": 52},

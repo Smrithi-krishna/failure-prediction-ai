@@ -1,7 +1,7 @@
 import re
 from typing import Any
 
-from services.gemini_service import research_question_grounded
+from services.gemini_service import research_question
 from services.milestone3_agents.shared import AgentState, ResearchClaim, ResearchOutput, ResearchSource
 
 
@@ -57,29 +57,18 @@ def research_agent(question: str, project_context: dict[str, Any], market_analys
                               status="complete")
 
     try:
-        retrieved = research_question_grounded(question, project_context)
+        answer = research_question(question, project_context)
+        if not isinstance(answer, str) or not answer.strip():
+            raise ValueError("Gemini returned an empty research answer.")
     except Exception:
-        return ResearchOutput(answer="Research could not be completed because grounded search failed.",
-                              missing_information=["Grounded external research"],
-                              limitations=["The existing MarketAnalysisV2 did not contain clearly relevant sourced evidence."],
+        return ResearchOutput(answer="Research generation failed.",
+                              missing_information=["Question-specific answer"],
+                              limitations=["Ordinary Gemini generation failed; no external research was performed."],
                               status="error")
-    source_registry = {source["source_id"]: source for source in retrieved.get("sources", [])}
-    grounded_claims = []
-    for item in retrieved.get("claims", []):
-        refs = item.get("source_ids", [])
-        if item.get("claim", "").strip() and refs and all(ref in source_registry for ref in refs):
-            grounded_claims.append(ResearchClaim(claim=item["claim"].strip(), source_ids=refs))
-    source_ids = {ref for claim in grounded_claims for ref in claim.source_ids}
-    used_sources = [ResearchSource.model_validate(source_registry[ref]) for ref in source_ids]
-    if not grounded_claims:
-        return ResearchOutput(answer="Insufficient sourced evidence is available to answer this question.",
-                              missing_information=["Question-specific evidence"],
-                              limitations=["No source-linked evidence was returned by grounded search."],
-                              status="insufficient_information")
-    return ResearchOutput(answer=" ".join(claim.claim for claim in grounded_claims), claims=grounded_claims,
-                          sources_used=used_sources,
-                          limitations=["Grounded excerpts are source-linked; their relevance still requires human review."],
-                          status="complete")
+    return ResearchOutput(answer=f"AI-generated, unverified: {answer}",
+                          missing_information=["Independent external verification and citations"],
+                          limitations=["This answer was generated without web search and has not been externally verified."],
+                          status="ungrounded")
 
 
 def research_node(state: AgentState) -> AgentState:

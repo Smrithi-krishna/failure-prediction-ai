@@ -112,7 +112,7 @@ def test_real_research_graph_reuses_existing_evidence(
 
     monkeypatch.setattr(
         research_module,
-        "research_question_grounded",
+        "research_question",
         must_not_call_external_search,
     )
 
