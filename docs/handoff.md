@@ -47,7 +47,10 @@ shared.py, graph.py and __init__.py.
   routing, context preparation and output validation guard.
 - graph.py builds the graph. The package exports the common run_agent_graph
   entry point through __init__.py.
-- Research reuses services.gemini_service and its Google Search grounding path.
+- Research first reuses relevant source-backed MarketAnalysisV2 evidence. If that evidence is insufficient, it uses ordinary Gemini generation and returns an explicitly ungrounded answer with no fabricated sources or citations.
+- Market Analysis V2 uses ordinary Gemini generation and returns an explicitly ungrounded qualitative summary. It does not claim external verification.
+- Recommendations, mitigations and SWOT use ordinary Gemini generation; Finance and What-If use deterministic calculations.
+- Ungrounded output must not be presented as externally verified. Market-derived scoring requires sourced evidence; missing evidence remains unavailable.
 - Finance uses deterministic calculations when the supplied inputs support them.
 - What-If applies supported changes to copied context and reuses the existing
   deterministic risk, feasibility and heuristic success-index calculations.

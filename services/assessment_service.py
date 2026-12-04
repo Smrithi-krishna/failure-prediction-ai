@@ -108,6 +108,7 @@ def build_assessment_v2(project: Project, market_analysis: dict | None) -> Asses
         swot_analysis=swot,
         missing_information=missing,
         assumptions=assumptions,
+        limitations=list(dict.fromkeys(market.quality_metadata.research_limitations)),
         assessment_metadata=AssessmentMetadata(
             market_analysis_schema_version=market.schema_version,
             evidence_coverage=coverage,

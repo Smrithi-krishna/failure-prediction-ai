@@ -154,7 +154,7 @@ def test_service_failures_return_controlled_responses(
         db.rollback.assert_called_once()
 
 
-@pytest.mark.parametrize("status", ["ambiguous", "error"])
+@pytest.mark.parametrize("status", ["ambiguous", "error", "ungrounded"])
 def test_graph_status_is_preserved(api, monkeypatch, status):
     client, _ = api
 
@@ -164,9 +164,9 @@ def test_graph_status_is_preserved(api, monkeypatch, status):
             assessment_id=19,
             market_analysis_id=12,
             status=status,
-            result=None,
+            result={"status": "ungrounded", "limitations": ["Not externally verified."]} if status == "ungrounded" else None,
             errors=["Test error"] if status == "error" else [],
-            limitations=["Please clarify your question"],
+            limitations=["Not externally verified." if status == "ungrounded" else "Please clarify your question"],
         )
 
     monkeypatch.setattr(
@@ -182,4 +182,8 @@ def test_graph_status_is_preserved(api, monkeypatch, status):
 
     assert response.status_code == 200
     assert response.json()["status"] == status
-    assert response.json()["result"] is None
+    if status == "ungrounded":
+        assert response.json()["result"]["status"] == "ungrounded"
+        assert response.json()["limitations"] == ["Not externally verified."]
+    else:
+        assert response.json()["result"] is None
