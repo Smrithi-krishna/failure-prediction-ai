@@ -556,6 +556,69 @@ def test_swot_v2_uses_valid_market_source_references(monkeypatch):
     assert result["threats"][0]["evidence_refs"] == ["S1"]
 
 
+def test_swot_v2_downgrades_source_verified_points_without_refs(monkeypatch):
+    from services import swot as swot_service
+
+    point = {"text": "Unsupported claim", "evidence_refs": [], "evidence_status": "source_verified"}
+    response = {name: [dict(point) for _ in range(3)] for name in ("strengths", "weaknesses", "opportunities", "threats")}
+    class Models:
+        def generate_content(self, **kwargs):
+            return SimpleNamespace(text=__import__("json").dumps(response))
+    monkeypatch.setattr(swot_service, "get_client", lambda: SimpleNamespace(models=Models()))
+    result = swot_service.generate_swot_v2(SimpleNamespace(project_name="Example"), _valid_market_payload())
+    assert result["threats"][0]["evidence_status"] == "insufficient_information"
+    assert result["threats"][0]["evidence_refs"] == []
+
+
+def test_swot_v2_rejects_unknown_evidence_refs(monkeypatch):
+    from services import swot as swot_service
+
+    point = {"text": "Claim", "evidence_refs": ["FAKE"], "evidence_status": "source_verified"}
+    response = {name: [dict(point) for _ in range(3)] for name in ("strengths", "weaknesses", "opportunities", "threats")}
+    class Models:
+        def generate_content(self, **kwargs):
+            return SimpleNamespace(text=__import__("json").dumps(response))
+    monkeypatch.setattr(swot_service, "get_client", lambda: SimpleNamespace(models=Models()))
+    with pytest.raises(RuntimeError, match="unknown evidence reference"):
+        swot_service.generate_swot_v2(SimpleNamespace(project_name="Example"), _valid_market_payload())
+
+
+def test_gemini_client_uses_bounded_503_retries(monkeypatch):
+    captured = {}
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(gemini_service.genai, "Client", lambda **kwargs: captured.update(kwargs) or kwargs)
+    gemini_service._create_client(1000)
+    retry = captured["http_options"].retry_options
+    assert retry.attempts == 3
+    assert retry.http_status_codes == [503]
+    assert retry.initial_delay == 0.5 and retry.max_delay == 2.0
+
+
+def test_assessment_v2_returns_deterministic_result_when_swot_gets_503(monkeypatch):
+    project = SimpleNamespace(id=4, project_type="Startup", runway_months=18, target_launch_months=6,
+                              current_stage="MVP", team_size=2, team_roles_covered=["Engineering"],
+                              founder_commitment="Full-time", competitors_status="unknown", known_competitors=[])
+    market = _valid_market_payload()
+    market.update({"schema_version": "2.0", "project_id": 4, "generated_at": "2026-12-01T12:00:00Z",
+                   "model": "mock", "research_status": "ungrounded"})
+    monkeypatch.setattr(assessment_service, "generate_swot_v2", lambda *_: (_ for _ in ()).throw(APIError(503, {"status": "UNAVAILABLE"})))
+    result = assessment_service.build_assessment_v2(project, market)
+    assert result.swot_analysis["status"] == "unavailable"
+    assert all(not result.swot_analysis[name] for name in ("strengths", "weaknesses", "opportunities", "threats"))
+    assert result.risk_assessment.categories["financial"].score is not None
+    assert any("503" in item and "SWOT" in item for item in result.limitations)
+
+
+def test_assessment_v2_does_not_hide_non_503_swot_api_errors(monkeypatch):
+    market = _valid_market_payload()
+    market.update({"schema_version": "2.0", "project_id": 4, "generated_at": "2026-12-01T12:00:00Z",
+                   "model": "mock", "research_status": "ungrounded"})
+    monkeypatch.setattr(assessment_service, "generate_swot_v2", lambda *_: (_ for _ in ()).throw(APIError(429, {"status": "RESOURCE_EXHAUSTED"})))
+    with pytest.raises(APIError) as exc:
+        assessment_service.build_assessment_v2(SimpleNamespace(id=4), market)
+    assert exc.value.code == 429
+
+
 def test_swot_v2_context_preserves_market_sources_for_references():
     from services.swot import _market_context
 
