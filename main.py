@@ -11,7 +11,7 @@ from routers.analysis import router as analysis_router
 from routers.assessments import router as assessments_router
 from routers.projects import router as projects_router
 from routers.milestone3 import router as milestone3_router
-
+from routers.roadmap import router as roadmap_router
 load_dotenv()
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger(__name__)
@@ -74,3 +74,4 @@ app.include_router(analysis_router)
 app.include_router(assessments_router)
 app.include_router(milestone3_router)
 app.include_router(agents_router)
+app.include_router(roadmap_router)
