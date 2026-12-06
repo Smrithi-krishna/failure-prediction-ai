@@ -1,99 +1,87 @@
-# Failure Prediction AI - VentureAnalyzer
+# Failure Prediction AI
 
-Failure Prediction AI is a project analyzer. It collects a structured project profile, saves it to PostgreSQL, and uses Gemini for market analysis and SWOT generation. The Streamlit dashboard presents the results and lets teammates revisit saved projects and assessments.
+Failure Prediction AI is a FastAPI and Streamlit workspace for evaluating early-stage projects. It stores project inputs in PostgreSQL, generates evidence-aware market and risk analysis, and exposes a LangGraph question workflow for finance, research, and what-if scenarios.
 
-Market Analysis V2 uses ordinary Gemini generation and returns an explicitly `ungrounded` qualitative summary based on submitted project information. It does not provide externally verified market figures or researched competitors. User-entered competitors remain separate from verified findings. Assessment V2 and Milestone 3 consume the saved versioned results without treating ungrounded output as evidence.
+## Highlights
 
-## How the app works
+- Project intake and persistence with PostgreSQL.
+- MarketAnalysisV2 qualitative analysis from submitted project information.
+- Deterministic Assessment V2 risk, feasibility, and success-index calculations.
+- SWOT generation with evidence-reference validation.
+- Milestone 3 recommendations, mitigations, and LangGraph agent questions.
+- Interactive FastAPI documentation and a Streamlit dashboard.
 
-1. A user fills out the project form in Streamlit and submits it.
-2. Streamlit sends the project fields to FastAPI at `POST /projects`.
-3. FastAPI validates the request with Pydantic and stores the project in PostgreSQL.
-4. Streamlit requests `POST /projects/{project_id}/market-analysis`.
-5. The API loads the saved project. Gemini generates a qualitative MarketAnalysisV2 summary from project inputs using ordinary generation; the result is labelled `ungrounded`, and unsupported market claims remain unavailable.
-6. The analysis route stores the complete versioned JSON in PostgreSQL and returns it.
-7. Later, the **My Projects** page loads saved projects and retrieves the latest analysis with `GET /projects/{project_id}/market-analysis`.
-8. The **Risk Assessment** page sends `POST /projects/{project_id}/assessment`; the backend combines project data with the latest completed market analysis when available, generates a SWOT analysis, and saves the assessment.
-9. The page can retrieve the latest saved assessment with `GET /projects/{project_id}/assessment`.
+## Technology and architecture
 
-Gemini uses `gemini-3.5-flash-lite` and API version `v1beta`. Application Gemini calls use ordinary generation without Google Search grounding. Failed analyses can be manually retried from **My Projects**.
+| Layer | Implementation |
+| --- | --- |
+| UI | Streamlit (`frontend/`) |
+| API | FastAPI, Pydantic, Uvicorn |
+| Persistence | SQLAlchemy and PostgreSQL |
+| Generation | Google GenAI SDK and the configured Gemini model |
+| Workflow | LangGraph (`finance`, `research`, and `what_if` agents) |
+| Tests | Pytest with mocked Gemini calls |
 
-The Research Agent first uses relevant source-backed evidence saved in MarketAnalysisV2. If that evidence is insufficient, it uses ordinary Gemini generation and returns an `ungrounded` answer with an explicit limitation. Recommendations, mitigations, and SWOT also use ordinary Gemini generation. Finance and What-If calculations are deterministic. Ungrounded AI output is not externally verified, and market-derived scoring requires source-backed evidence.
-
-## Milestone 2 — AI assessment
-
-The AI service layer includes deterministic V2 risk and feasibility scoring, an uncalibrated success index, and evidence-referenced SWOT generation. V2 assessment is exposed through `/v2/projects/{project_id}/assessment` and is stored separately from V1. Milestone 3 uses the latest V2 assessment for strategic recommendations and risk mitigations.
-
-## Assessment architecture
-
-- `routers/assessments.py` exposes V1 and V2 POST and GET endpoints.
-- `services/assessment_service.py` retains the V1 database-backed workflow and provides `build_assessment_v2`, which accepts project data and already-retrieved V2 JSON without database access.
-- `services/feasibility.py` contains V1 null-score behavior and deterministic V2 risk, feasibility, and success-index calculations.
-- `services/swot.py` generates and validates V1 SWOT strings and V2 evidence-referenced points.
-- `services/gemini_service.py` performs ordinary Gemini generation for MarketAnalysisV2 and question-specific Research answers.
-- `services/ai_models.py` contains internal V2 validation models; shared API schemas remain backend-owned.
-
-## Project layout
+The high-level flow is:
 
 ```text
-failure-prediction-ai/
-|-- main.py                      # FastAPI app, startup, health checks, router registration
-|-- database.py                  # PostgreSQL engine and sessions
-|-- models.py                    # SQLAlchemy tables
-|-- schemas.py                   # Pydantic request and response schemas
-|-- routers/
-|   |-- projects.py              # Project submission and retrieval
-|   |-- analysis.py              # Market-analysis generation and retrieval
-|   `-- assessments.py           # Assessment generation and retrieval
-|-- services/
-|   |-- ai_models.py             # Internal V2 output validation
-|   |-- assessment_service.py    # V1 persistence path and V2 orchestration builder
-|   |-- feasibility.py           # V1 and deterministic V2 scoring
-|   |-- gemini_service.py        # Ordinary Gemini generation for analysis and research answers
-|   `-- swot.py                  # Gemini SWOT generation and validation
-|-- frontend/
-|   |-- app.py                   # Streamlit navigation
-|   |-- utils.py                 # API client and shared analysis display
-|   `-- views/
-|       |-- submit.py            # Project form and analysis generation flow
-|       |-- projects.py          # Saved projects and analysis retrieval
-|       |-- risk.py              # Risk, SWOT, and feasibility assessment view
-|       `-- status.py            # Backend and database status
-|-- requirements.txt
-|-- .env.example
-`-- tests/
-    `-- test_assessment_workflow.py
+Streamlit -> FastAPI routers -> services -> PostgreSQL
+                                  \-> Gemini generation / LangGraph
 ```
 
-## Prerequisites
+## Milestone progress
 
-- Windows with PowerShell
-- Python 3.10 or newer
-- PostgreSQL running locally or reachable from your machine
-- A Gemini API key with access to `gemini-3.5-flash-lite`
+| Milestone | Delivered |
+| --- | --- |
+| 1 | Project submission, validation, persistence, and MarketAnalysisV2 generation/retrieval. |
+| 2 | Assessment V2 with deterministic risk and feasibility scoring, success-index calculation, SWOT, evidence limitations, and persistence. V1 assessment routes remain available for compatibility. |
+| 3 | Assessment-backed recommendations and mitigations plus the LangGraph agent-question endpoint. |
 
-## Set up a local environment
+## Assessment V2
 
-Open PowerShell in the repository folder and create the virtual environment:
+Assessment V2 combines project inputs with the latest compatible MarketAnalysisV2. It provides:
+
+- Risk categories for financial, market, technical, operational, and execution concerns.
+- Feasibility metrics for financial sustainability, team capability, competitive advantage, and resource availability.
+- A bounded, heuristic success index (not a calibrated probability).
+- SWOT points whose source-verified classification requires valid evidence references.
+- Explicit assumptions, missing information, and limitations when evidence is insufficient.
+
+Ungrounded market analysis is never treated as verified market evidence. Market-derived scoring requires sourced evidence; unsupported values remain unknown or unavailable.
+
+## LangGraph workflow
+
+`POST /milestone3/projects/{project_id}/agent-question` routes a question to one of three agents:
+
+| Agent | Behavior |
+| --- | --- |
+| Finance | Deterministic calculations from the saved project and assessment. |
+| Research | Uses saved source-backed MarketAnalysisV2 evidence first; otherwise ordinary Gemini generation returns `ungrounded` and carries no fabricated citations or source IDs. |
+| What-if | Deterministically recalculates supported assessment values for a proposed change. |
+
+The graph validates each final response before it is returned by the API.
+
+## Gemini and Free Tier behavior
+
+- The default model is `gemini-3.5-flash-lite` (`GEMINI_MODEL` can override it).
+- Application generation uses ordinary Gemini calls; Google Search grounding is not required by the active workflow.
+- Market Analysis V2 and Research fallback responses are labelled `ungrounded` and are not externally verified.
+- Recommendations, mitigations, and SWOT use ordinary Gemini generation. Finance and What-If remain deterministic.
+- The Gemini API Free Tier does not provide Google Search grounding. A Gemini consumer/Pro subscription does not upgrade API project billing or quota.
+- Never interpret ungrounded output as a citation, verified competitor finding, market figure, or evidence-backed confidence value.
+
+## Installation
+
+Prerequisites: Python 3.10+, PostgreSQL, and a Gemini API key with access to the configured model.
 
 ```powershell
 py -3 -m venv .venv
-```
-
-Install the project dependencies:
-
-```powershell
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
-
-Create your local environment file:
-
-```powershell
 Copy-Item .env.example .env
 ```
 
-Edit `.env` and set:
+Set these values in `.env`:
 
 ```dotenv
 DATABASE_URL=postgresql+psycopg2://<username>:<password>@localhost:5432/<database>
@@ -101,72 +89,39 @@ GEMINI_MODEL=gemini-3.5-flash-lite
 GEMINI_API_KEY=<your-gemini-api-key>
 ```
 
-Replace the placeholders with your PostgreSQL credentials and API key. If your password contains URL-reserved characters, URL-encode it in `DATABASE_URL`. Keep `.env` private; it is ignored by Git. Do not paste credentials into source files or commit them.
+Keep `.env` private. Create the PostgreSQL database before starting the API; startup initializes the application tables.
 
-Create the PostgreSQL database and user before starting the API. On startup, the API creates its application tables and adds missing non-primary-key columns where needed. It does not reset the database.
+## Run locally
 
-## Run the application
-
-Open two PowerShell terminals from the repository root.
-
-**Terminal 1 - FastAPI backend:**
+Start the API:
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn main:app --reload
 ```
 
-The API is available at `http://127.0.0.1:8000`. Interactive API documentation is at `http://127.0.0.1:8000/docs`.
-
-**Terminal 2 - Streamlit frontend:**
+Start the dashboard in a second terminal:
 
 ```powershell
 .\.venv\Scripts\python.exe -m streamlit run frontend/app.py
 ```
 
-Streamlit prints the local URL when it starts, typically `http://localhost:8501`. The frontend uses `http://127.0.0.1:8000` by default. To use another backend address, set `API_URL` in the environment before starting Streamlit.
+The API defaults to `http://127.0.0.1:8000`; the dashboard defaults to that API URL and accepts an `API_URL` override. Swagger UI is available at [`/docs`](http://127.0.0.1:8000/docs), with ReDoc at [`/redoc`](http://127.0.0.1:8000/redoc).
 
-## Using the app
+Useful API routes include:
 
-- **Submit Project:** enter the project details you know, mark unknowns where offered, and submit. The app saves the project first, then asks Gemini to generate its analysis.
-- **My Projects:** browse saved project records, view their latest analysis, or manually request analysis again.
-- **Risk Assessment:** generate a risk, SWOT, and feasibility assessment, or load the latest saved assessment.
-- **System Status:** check the backend and PostgreSQL health endpoints.
+- `POST /projects` and `GET /projects/{project_id}`
+- `POST`/`GET /projects/{project_id}/market-analysis`
+- `POST`/`GET /v2/projects/{project_id}/assessment`
+- `POST`/`GET /milestone3/projects/{project_id}/recommendations-mitigations`
+- `POST /milestone3/projects/{project_id}/agent-question`
+- `GET /health`, `/health/db`, and `/ready`
 
-The form preserves separate statuses for unknown budget, runway, and competitor information. Competitor names and URLs entered by the user are retained with the project, but they are not independently verified by the current backend.
+## Tests
 
-## API endpoints
-
-| Method | Path | Purpose |
-|---|---|---|
-| `GET` | `/` | Basic backend response |
-| `GET` | `/health` | Backend health |
-| `GET` | `/health/db` | PostgreSQL connectivity |
-| `GET` | `/ready` | Database readiness |
-| `POST` | `/projects` | Validate and save a project |
-| `GET` | `/projects` | List saved projects |
-| `GET` | `/projects/{project_id}` | Retrieve one project |
-| `POST` | `/projects/{project_id}/market-analysis` | Generate and save an analysis |
-| `GET` | `/projects/{project_id}/market-analysis` | Retrieve the latest saved analysis |
-| `POST` | `/projects/{project_id}/assessment` | Generate and save an assessment |
-| `GET` | `/projects/{project_id}/assessment` | Retrieve the latest saved assessment |
-| `POST` | `/v2/projects/{project_id}/assessment` | Generate and save an AssessmentV2 snapshot |
-| `GET` | `/v2/projects/{project_id}/assessment` | Retrieve the latest AssessmentV2 snapshot |
-| `POST` | `/milestone3/projects/{project_id}/recommendations-mitigations` | Generate V2-based recommendations and mitigations |
-
-## Tests and checks
-
-Run the basic test suite from the repository root:
+Run the suite from the repository root:
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider
+.\.venv\Scripts\python.exe -m pytest -q
 ```
 
-The assessment workflow tests use a temporary SQLite database and mock Gemini calls; they do not require PostgreSQL or a Gemini API key.
-
-## Troubleshooting
-
-- **Backend fails at startup:** confirm PostgreSQL is running and `DATABASE_URL` is correct.
-- **`/health` works but `/health/db` fails:** check PostgreSQL availability and credentials.
-- **Gemini returns 502 or 504:** check that the API key is valid and the upstream Gemini service is available. The project remains saved if analysis generation fails; retry manually from **My Projects**.
-- **Streamlit cannot reach FastAPI:** start the backend and confirm `API_URL` points to it.
-
+The automated tests mock Gemini calls and do not require live Gemini access. Keep live API checks separate from unit and integration tests.
