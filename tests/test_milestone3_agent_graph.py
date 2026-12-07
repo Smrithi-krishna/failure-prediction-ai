@@ -22,6 +22,29 @@ def test_question_router_marks_ambiguous_and_unmatched_questions():
     assert route_question("Hello") == "ambiguous"
 
 
+def test_reported_research_question_routes_to_research():
+    question = "What are the main market opportunities and competitive challenges for my predictive maintenance startup?"
+    assert route_question(question) == "research"
+
+
+def test_reported_hypothetical_question_prioritizes_what_if():
+    question = "What would happen to my project's financial risk and feasibility if the runway increased from 12 months to 18 months?"
+    assert route_question(question) == "what_if"
+
+
+def test_hypothetical_variants_route_to_what_if_before_finance_terms():
+    assert route_question("How does financial risk change if I changed my runway?") == "what_if"
+    assert route_question("What happens if we increase budget?") == "what_if"
+
+
+def test_research_intents_route_without_competitor_keyword():
+    assert route_question("Summarize industry analysis and current market trends") == "research"
+
+
+def test_genuine_financial_question_still_routes_to_finance():
+    assert route_question("What is my burn rate and will my money last until launch?") == "finance"
+
+
 def test_graph_routes_to_selected_contract_node_or_ends_ambiguous():
     graph = build_agent_graph()
     finance = graph.invoke({"question": "Will my money last until launch?", "project_id": 1,
@@ -33,3 +56,13 @@ def test_graph_routes_to_selected_contract_node_or_ends_ambiguous():
     assert finance["agent_output"].calculation_results == {}
     assert ambiguous["selected_agent"] is None
     assert ambiguous["agent_status"] == "ambiguous"
+
+
+def test_graph_routes_reported_questions_to_research_and_what_if_nodes():
+    graph = build_agent_graph()
+    research = graph.invoke({"question": "What are the main market opportunities and competitive challenges for my predictive maintenance startup?", "project_id": 1,
+                             "project_context": {}, "market_analysis": None, "assessment": None})
+    what_if = graph.invoke({"question": "What would happen to my project's financial risk and feasibility if the runway increased from 12 months to 18 months?", "project_id": 1,
+                            "project_context": {}, "market_analysis": None, "assessment": None})
+    assert research["selected_agent"] == "research"
+    assert what_if["selected_agent"] == "what_if"

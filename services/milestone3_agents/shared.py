@@ -118,14 +118,18 @@ def route_question(
     hypothetical = any(
         term in text
         for term in (
-            "what if",
-            "what-if",
+            "what if", "what-if", "what would happen", "what happens if",
+            "if i add", "if i increase", "if i extend", "if i change",
+            "if i changed", "if we add", "if we increase", "if we extend",
+            "if we change", "if we changed", "if runway increased",
+            "if the runway increased", "if runway was increased",
+            "if the runway was increased", "if runway goes", "if runway went",
             "scenario",
-            "if i add",
-            "if i increase",
-            "if i extend",
         )
     )
+
+    if hypothetical:
+        return "what_if"
 
     finance = any(
         term in text
@@ -135,7 +139,8 @@ def route_question(
             "funding",
             "break-even",
             "break even",
-            "launch cost",
+            "launch cost", "financial risk", "cash flow", "burn rate",
+            "budget", "financial runway",
         )
     )
 
@@ -149,12 +154,12 @@ def route_question(
             "market trend",
             "market trends",
             "latest market",
-            "industry facts",
+            "industry facts", "market opportunity", "market opportunities",
+            "competitive challenge", "competitive challenges", "industry analysis",
+            "market analysis", "market trend", "market trends", "competitor analysis",
+            "competitive landscape",
         )
     )
-
-    if hypothetical:
-        return "what_if"
 
     if finance == research:
         return "ambiguous"
