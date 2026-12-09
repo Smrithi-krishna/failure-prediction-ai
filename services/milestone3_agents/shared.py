@@ -3,13 +3,6 @@ from typing import Any, Literal, TypedDict
 
 from pydantic import BaseModel, Field
 
-from services.feasibility import (
-    calculate_feasibility_v2,
-    calculate_risk_v2,
-    calculate_success_prediction,
-)
-
-
 class FinanceOutput(BaseModel):
     answer: str
     calculation_results: dict[str, Any] = Field(default_factory=dict)
@@ -50,8 +43,10 @@ class ResearchOutput(BaseModel):
 class WhatIfOutput(BaseModel):
     answer: str
     applied_modifications: dict[str, Any] = Field(default_factory=dict)
+    modification_report: list[dict[str, str]] = Field(default_factory=list)
     before_scores: dict[str, int | None] = Field(default_factory=dict)
     after_scores: dict[str, int | None] = Field(default_factory=dict)
+    score_unavailable_reasons: dict[str, list[str]] = Field(default_factory=lambda: {"risk": [], "feasibility": [], "success": []})
     changed_metrics: list[str] = Field(default_factory=list)
     missing_inputs: list[str] = Field(default_factory=list)
     explanations: list[str] = Field(default_factory=list)
@@ -66,18 +61,15 @@ class WhatIfOutput(BaseModel):
 
 class AgentState(TypedDict, total=False):
     question: str
-    project_id: int
     project_context: dict[str, Any]
     market_analysis: dict[str, Any] | None
     assessment: dict[str, Any] | None
-    selected_agent: Literal["finance", "research", "what_if"] | None
-    scenario_modifications: dict[str, Any]
+    agent: Literal["finance", "research", "what_if"] | None
     agent_output: FinanceOutput | ResearchOutput | WhatIfOutput | None
-    agent_status: Literal["pending", "ambiguous", "complete", "error"]
+    agent_status: Literal["pending", "complete", "error"]
     validation_status: str
     final_response: dict[str, Any] | None
     errors: list[str]
-    limitations: list[str]
     original_project_context: dict[str, Any]
     original_assessment: Any
 
@@ -93,114 +85,31 @@ def load_context(state: AgentState) -> AgentState:
     assessment_copy = deepcopy(state.get("assessment"))
 
     return {
+        "agent": state.get("agent"),
         "question": state.get("question", ""),
-        "project_id": state.get("project_id", 0),
         "project_context": project_copy,
         "market_analysis": deepcopy(state.get("market_analysis")),
         "assessment": assessment_copy,
         "original_project_context": deepcopy(project_copy),
         "original_assessment": deepcopy(assessment_copy),
-        "scenario_modifications": deepcopy(
-            state.get("scenario_modifications") or {}
-        ),
         "agent_output": None,
-        "agent_status": "ambiguous",
+        "agent_status": "pending",
         "errors": [],
-        "limitations": [],
     }
 
 
-def route_question(
-    question: str,
-) -> Literal["finance", "research", "what_if", "ambiguous"]:
-    text = question.casefold()
-
-    hypothetical = any(
-        term in text
-        for term in (
-            "what if", "what-if", "what would happen", "what happens if",
-            "if i add", "if i increase", "if i extend", "if i change",
-            "if i changed", "if we add", "if we increase", "if we extend",
-            "if we change", "if we changed", "if runway increased",
-            "if the runway increased", "if runway was increased",
-            "if the runway was increased", "if runway goes", "if runway went",
-            "scenario",
-        )
-    )
-
-    if hypothetical:
-        return "what_if"
-
-    finance = any(
-        term in text
-        for term in (
-            "money last",
-            "runway",
-            "funding",
-            "break-even",
-            "break even",
-            "launch cost", "financial risk", "cash flow", "burn rate",
-            "budget", "financial runway",
-        )
-    )
-
-    research = any(
-        term in text
-        for term in (
-            "regulation",
-            "regulations",
-            "competitor",
-            "competitors",
-            "market trend",
-            "market trends",
-            "latest market",
-            "industry facts", "market opportunity", "market opportunities",
-            "competitive challenge", "competitive challenges", "industry analysis",
-            "market analysis", "market trend", "market trends", "competitor analysis",
-            "competitive landscape",
-        )
-    )
-
-    if finance == research:
-        return "ambiguous"
-
-    return "finance" if finance else "research"
-
-
-def router_node(state: AgentState) -> AgentState:
-    selected = route_question(state.get("question", ""))
-
-    if selected == "ambiguous":
+def validate_selection_node(state: AgentState) -> AgentState:
+    selected = state.get("agent")
+    if selected not in {"finance", "research", "what_if"}:
         return {
-            "selected_agent": None,
-            "agent_status": "ambiguous",
+            "agent_status": "error",
+            "validation_status": "invalid",
+            "errors": ["A supported agent selection is required."],
         }
 
     return {
-        "selected_agent": selected,
+        "agent": selected,
         "agent_status": "pending",
-    }
-
-
-def _as_dict(value: Any) -> dict[str, Any]:
-    if isinstance(value, BaseModel):
-        return value.model_dump(mode="json")
-
-    return value if isinstance(value, dict) else {}
-
-
-def _score_pair(
-    project: dict[str, Any],
-    market: dict[str, Any] | None,
-) -> dict[str, int | None]:
-    risk = calculate_risk_v2(project, market)
-    feasibility = calculate_feasibility_v2(project, market)
-    prediction = calculate_success_prediction(risk, feasibility)
-
-    return {
-        "overall_risk_score": risk.overall_risk_score,
-        "feasibility_score": feasibility.feasibility_score,
-        "success_probability": prediction.success_probability,
     }
 
 
@@ -358,44 +267,20 @@ def _validate_finance(
             )
 
     requested = (
-        (
-            "funding" in question,
-            {
-                "secured_funding",
-                "monthly_burn",
-                "target_launch_months",
-            },
-        ),
-        (
-            "break-even" in question or "break even" in question,
-            {
-                "unit_price",
-                "variable_cost_per_unit",
-                "fixed_monthly_costs",
-            },
-        ),
+        ("funding" in question or "additional money" in question,
+         "funding_gap", ("secured_funding", "monthly_burn", "target_launch_months")),
+        ("break-even" in question or "break even" in question,
+         "break_even_units_per_month", ("unit_price", "variable_cost_per_unit", "fixed_monthly_costs")),
     )
-
-    for is_requested, inputs in requested:
-        calculation_key = (
-            "funding_gap"
-            if "secured_funding" in inputs
-            else "break_even_units_per_month"
-        )
-
-        if (
-            is_requested
-            and calculation_key not in values
-            and not inputs <= set(output.missing_inputs)
-        ):
-            raise ValueError(
-                "Unsupported Finance calculation must list every required input"
-            )
+    for is_requested, result_key, names in requested:
+        unavailable = {name for name in names if context.get(name) is None or isinstance(context.get(name), bool)
+                       or not isinstance(context.get(name), (int, float)) or context.get(name) < 0}
+        if is_requested and result_key not in values and not unavailable <= set(output.missing_inputs):
+            raise ValueError("Unavailable Finance calculation must disclose its missing inputs")
 
 
 def _validate_research(
     output: ResearchOutput,
-    state: AgentState,
 ) -> None:
     if not output.answer.strip():
         raise ValueError("Research answer is empty")
@@ -457,23 +342,9 @@ def _validate_what_if(
     if not output.answer.strip():
         raise ValueError("What-If answer is empty")
 
-    allowed = {
-        "budget",
-        "runway_months",
-        "target_launch_months",
-        "team_size",
-        "team_roles_covered",
-        "founder_commitment",
-    }
+    from services.milestone3_agents.what_if_agent import _extract_changes, _score_pair
 
-    if set(output.applied_modifications) - allowed:
-        raise ValueError(
-            "What-If contains unsupported project modifications"
-        )
-
-    from services.milestone3_agents.what_if_agent import _extract_changes
-
-    expected_changes, _, _ = _extract_changes(
+    expected_changes, _, _, _ = _extract_changes(
         state.get("question", ""),
         state.get("project_context") or {},
     )
@@ -483,6 +354,9 @@ def _validate_what_if(
             "What-If modifications do not match "
             "the supported question interpretation"
         )
+
+    if {item.get("modification") for item in output.modification_report if item.get("status") == "applied"} != set(expected_changes):
+        raise ValueError("What-If modification report does not match applied changes")
 
     if output.status == "error":
         raise ValueError("What-If agent reported an execution error")
@@ -499,6 +373,17 @@ def _validate_what_if(
     if set(before) != required or set(after) != required:
         raise ValueError("What-If score fields are incomplete")
 
+    if set(output.score_unavailable_reasons) != {"risk", "feasibility", "success"} or any(
+        not isinstance(reasons, list) or any(not isinstance(reason, str) for reason in reasons)
+        for reasons in output.score_unavailable_reasons.values()
+    ):
+        raise ValueError("What-If score unavailability reasons are invalid")
+    for key, score_key in (("risk", "overall_risk_score"), ("feasibility", "feasibility_score"),
+                           ("success", "success_probability")):
+        unavailable = before[score_key] is None or after[score_key] is None
+        if unavailable != bool(output.score_unavailable_reasons[key]):
+            raise ValueError("What-If score unavailability reasons do not match the scores")
+
     for score in (*before.values(), *after.values()):
         if score is not None and (
             isinstance(score, bool)
@@ -506,7 +391,11 @@ def _validate_what_if(
         ):
             raise ValueError("What-If score is invalid")
 
-    assessment = _as_dict(state.get("assessment"))
+    assessment = state.get("assessment")
+    if isinstance(assessment, BaseModel):
+        assessment = assessment.model_dump(mode="json")
+    elif not isinstance(assessment, dict):
+        assessment = {}
 
     if assessment:
         expected_before = {
@@ -529,10 +418,7 @@ def _validate_what_if(
     project = deepcopy(state.get("project_context") or {})
     project.update(output.applied_modifications)
 
-    expected_after = _score_pair(
-        project,
-        state.get("market_analysis"),
-    )
+    expected_after, *_ = _score_pair(project, state.get("market_analysis"))
 
     scoring_fields = {
         "runway_months",
@@ -597,7 +483,7 @@ def guard_node(state: AgentState) -> AgentState:
         }
 
     try:
-        selected = state.get("selected_agent")
+        selected = state.get("agent")
 
         models = {
             "finance": FinanceOutput,
@@ -616,7 +502,7 @@ def guard_node(state: AgentState) -> AgentState:
             _validate_finance(output, state)
 
         elif selected == "research":
-            _validate_research(output, state)
+            _validate_research(output)
 
         else:
             original_project = state.get("original_project_context")

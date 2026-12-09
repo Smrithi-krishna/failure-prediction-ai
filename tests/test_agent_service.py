@@ -68,12 +68,13 @@ def test_real_finance_graph_through_backend_service(context):
 
     response = agent_service.answer_project_question(
         project_id=8,
+        agent="finance",
         question="Does my runway cover launch?",
         db=None,
     )
 
     assert response.status == "complete"
-    assert response.selected_agent == "finance"
+    assert "selected_agent" not in response.model_dump()
     assert response.validation_status == "valid"
     assert response.assessment_id == 19
     assert response.market_analysis_id == 12
@@ -84,17 +85,16 @@ def test_real_finance_graph_through_backend_service(context):
     assert context == original
 
 
-def test_real_graph_handles_ambiguous_question(context):
+def test_selected_finance_returns_scope_limit_for_unrelated_question(context):
     response = agent_service.answer_project_question(
         project_id=8,
+        agent="finance",
         question="Hello",
         db=None,
     )
 
-    assert response.status == "ambiguous"
-    assert response.selected_agent is None
-    assert response.result is None
-    assert response.limitations
+    assert response.status == "complete"
+    assert "scope" in " ".join(response.limitations).lower()
 
 
 def test_real_research_graph_reuses_existing_evidence(
@@ -118,15 +118,42 @@ def test_real_research_graph_reuses_existing_evidence(
 
     response = agent_service.answer_project_question(
         project_id=8,
+        agent="research",
         question="What are the college learning market trends?",
         db=None,
     )
 
     assert response.status == "complete"
-    assert response.selected_agent == "research"
     assert response.validation_status == "valid"
     assert response.result["claims"]
     assert response.result["sources_used"][0]["source_id"] == "TEST1"
+
+
+def test_user_can_switch_agents_between_questions(context):
+    finance = agent_service.answer_project_question(
+        project_id=8, agent="finance",
+        question="Does my runway cover launch?", db=None,
+    )
+    research = agent_service.answer_project_question(
+        project_id=8, agent="research",
+        question="What are the college learning market trends?", db=None,
+    )
+    assert finance.result["calculation_results"] is not None
+    assert research.result["claims"]
+    assert research.result["claims"]
+
+
+def test_user_can_submit_multiple_questions_to_the_same_agent(context):
+    first = agent_service.answer_project_question(
+        project_id=8, agent="finance",
+        question="Does my runway cover launch?", db=None,
+    )
+    second = agent_service.answer_project_question(
+        project_id=8, agent="finance",
+        question="What is my break-even volume?", db=None,
+    )
+    assert first.result["calculation_results"]["runway_shortfall_months"] == 0
+    assert second.result["missing_inputs"]
 
 
 @pytest.mark.parametrize(
@@ -148,12 +175,12 @@ def test_finance_reports_only_missing_runway_inputs(
 
     response = agent_service.answer_project_question(
         project_id=8,
+        agent="finance",
         question="Does my runway cover launch?",
         db=None,
     )
 
     assert response.status == "complete"
-    assert response.selected_agent == "finance"
     assert response.validation_status == "valid"
     assert response.errors == []
 

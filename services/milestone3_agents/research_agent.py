@@ -29,8 +29,7 @@ def _existing_evidence(question: str, market: dict[str, Any] | None) -> tuple[li
         used.update(valid)
 
     block = market.get("market_analysis") or {}
-    for field in ("summary",):
-        add(block.get(field) or "", [])
+    add(block.get("summary") or "", [])
     trends = block.get("growth_trends") or {}
     add(trends.get("summary") or "", [ref for row in trends.get("yearly_series", []) for ref in row.get("source_ids", [])])
     for section in ("opportunities", "challenges"):
@@ -49,6 +48,20 @@ def _existing_evidence(question: str, market: dict[str, Any] | None) -> tuple[li
 
 
 def research_agent(question: str, project_context: dict[str, Any], market_analysis: dict[str, Any] | None) -> ResearchOutput:
+    text = question.casefold()
+    finance_terms = ("runway", "money last", "funding gap", "monthly burn", "cash flow",
+                     "break-even", "break even", "budget")
+    research_terms = ("market", "competitor", "industry", "trend", "regulation",
+                      "opportunit", "challenge")
+    if not any(term in text for term in research_terms):
+        target = " Select Finance for runway or funding calculations." if any(term in text for term in finance_terms) else ""
+        return ResearchOutput(
+            answer="This question is outside Research's market and industry scope." + target,
+            missing_information=["A market or industry research question"],
+            limitations=["This is outside Research's scope; Research handles market evidence, competitors, industry trends, and regulations."],
+            status="insufficient_information",
+        )
+
     claims, sources = _existing_evidence(question, market_analysis)
     if claims:
         return ResearchOutput(answer=" ".join(claim.claim for claim in claims), claims=claims,

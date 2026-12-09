@@ -30,10 +30,58 @@ def test_missing_financial_inputs_are_not_treated_as_zero():
     assert {"runway_months", "target_launch_months"} <= set(output.missing_inputs)
 
 
+def test_runway_and_funding_gap_question_discloses_all_missing_inputs():
+    question = "Does my current runway cover the planned launch? Explain the funding gap."
+    output = finance_agent(question, {})
+    assert output.calculation_results == {}
+    assert {"runway_months", "target_launch_months", "secured_funding", "monthly_burn"} <= set(output.missing_inputs)
+    result = build_agent_graph().invoke({"agent": "finance", "question": question, "project_context": {}})
+    assert result["agent_status"] == "complete"
+    assert result["validation_status"] == "valid"
+    assert result["final_response"]["missing_inputs"]
+
+
+def test_runway_and_funding_gap_calculates_only_with_sufficient_inputs():
+    question = "Does my current runway cover the planned launch? Explain the funding gap."
+    context = {"runway_months": 12, "target_launch_months": 18,
+               "secured_funding": 20000, "monthly_burn": 1500}
+    output = finance_agent(question, context)
+    assert output.calculation_results["runway_shortfall_months"] == 6
+    assert output.calculation_results["funding_gap"] == 7000
+    result = build_agent_graph().invoke({"agent": "finance", "question": question, "project_context": context})
+    assert result["agent_status"] == "complete"
+    assert result["validation_status"] == "valid"
+
+
 def test_break_even_is_unavailable_without_price_and_cost_inputs():
     output = finance_agent("What is my break-even point?", {"budget": 5000})
     assert output.calculation_results == {}
     assert {"unit_price", "variable_cost_per_unit", "fixed_monthly_costs"} <= set(output.missing_inputs)
+
+
+def test_funding_gap_and_break_even_calculate_with_complete_inputs():
+    funding = finance_agent("How much additional funding do I need?", {
+        "secured_funding": 10000, "monthly_burn": 2000, "target_launch_months": 8,
+    })
+    assert funding.calculation_results["funding_gap"] == 6000
+    assert not funding.missing_inputs
+    break_even = finance_agent("What is my break-even point?", {
+        "unit_price": 25, "variable_cost_per_unit": 10, "fixed_monthly_costs": 3000,
+    })
+    assert break_even.calculation_results["break_even_units_per_month"] == 200
+    assert not break_even.missing_inputs
+
+
+def test_each_finance_calculation_returns_valid_missing_input_response():
+    for question, context, expected in (
+        ("Will my money last until launch?", {}, {"runway_months", "target_launch_months"}),
+        ("How much additional funding do I need?", {}, {"secured_funding", "monthly_burn", "target_launch_months"}),
+        ("What is my break-even point?", {}, {"unit_price", "variable_cost_per_unit", "fixed_monthly_costs"}),
+    ):
+        result = build_agent_graph().invoke({"agent": "finance", "question": question, "project_context": context})
+        assert result["validation_status"] == "valid"
+        assert expected <= set(result["final_response"]["missing_inputs"])
+        assert result["final_response"]["calculation_results"] == {}
 
 
 def test_finance_node_handles_invalid_context_in_controlled_way():
@@ -44,7 +92,7 @@ def test_finance_node_handles_invalid_context_in_controlled_way():
 
 def test_graph_handles_finance_agent_failure(monkeypatch):
     monkeypatch.setattr(finance_module, "finance_agent", lambda *_: (_ for _ in ()).throw(ValueError()))
-    result = build_agent_graph().invoke({"question": "Will my money last until launch?", "project_id": 1,
+    result = build_agent_graph().invoke({"agent": "finance", "question": "Will my money last until launch?",
                                          "project_context": {}})
     assert result["agent_status"] == "error"
     assert result["errors"] == ["Finance calculation could not be completed."]
@@ -52,9 +100,9 @@ def test_graph_handles_finance_agent_failure(monkeypatch):
 
 def test_graph_executes_finance_agent_end_to_end():
     result = build_agent_graph().invoke({
-        "question": "Will my money last until launch?", "project_id": 1,
+        "agent": "finance", "question": "Will my money last until launch?",
         "project_context": {"runway_months": 12, "target_launch_months": 6},
     })
-    assert result["selected_agent"] == "finance"
+    assert result["agent"] == "finance"
     assert result["agent_status"] == "complete"
     assert result["agent_output"].calculation_results["runway_surplus_months"] == 6
