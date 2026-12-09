@@ -67,9 +67,9 @@ def test_research_helper_uses_ordinary_generation_without_search_tool(monkeypatc
 
 def test_graph_executes_research_route(monkeypatch):
     monkeypatch.setattr(research_module, "research_question", lambda *_: "An unverified policy answer.")
-    result = build_agent_graph().invoke({"question": "What regulations apply?", "project_id": 1,
+    result = build_agent_graph().invoke({"agent": "research", "question": "What regulations apply?",
                                          "project_context": {}, "market_analysis": None})
-    assert result["selected_agent"] == "research"
+    assert result["agent"] == "research"
     assert result["agent_output"].status == "ungrounded"
 
 

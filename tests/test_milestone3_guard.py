@@ -3,7 +3,7 @@ from services.milestone3_agents.shared import FinanceOutput, ResearchOutput, Wha
 
 
 def _base(output, selected="finance", **extra):
-    return {"selected_agent": selected, "agent_status": "complete", "agent_output": output,
+    return {"agent": selected, "agent_status": "complete", "agent_output": output,
             "question": "Will my money last until launch?", "project_context": {"runway_months": 12, "target_launch_months": 6},
             "market_analysis": None, "assessment": None, "errors": [], **extra}
 
@@ -102,9 +102,9 @@ def test_graph_routes_all_agents_through_guard(monkeypatch):
     monkeypatch.setattr(research_module, "research_agent", lambda *_: ResearchOutput(
         answer="No sourced facts.", missing_information=["Relevant research"],
         limitations=["No supporting evidence."], status="insufficient_information"))
-    finance = build_agent_graph().invoke({"question": "Will my money last until launch?", "project_context": {}})
-    research = build_agent_graph().invoke({"question": "What regulations apply?", "project_context": {}})
-    what_if = build_agent_graph().invoke({"question": "What if we enter a new market?", "project_context": {},
+    finance = build_agent_graph().invoke({"agent": "finance", "question": "Will my money last until launch?", "project_context": {}})
+    research = build_agent_graph().invoke({"agent": "research", "question": "What regulations apply?", "project_context": {}})
+    what_if = build_agent_graph().invoke({"agent": "what_if", "question": "What if we enter a new market?", "project_context": {},
                                           "assessment": {"risk_assessment": {}, "feasibility": {}, "success_prediction": {}}})
     assert finance["validation_status"] == "valid"
     assert research["validation_status"] == "valid"

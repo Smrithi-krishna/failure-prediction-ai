@@ -18,9 +18,20 @@ def finance_agent(question: str, project_context: dict[str, Any]) -> FinanceOutp
         return float(value)
 
     text = question.casefold()
+    finance_terms = ("runway", "money last", "funding", "additional money", "break-even",
+                     "break even", "launch cost", "financial", "cash flow", "burn rate", "budget")
+    if not any(term in text for term in finance_terms):
+        return FinanceOutput(
+            answer="This question is outside Finance's scope. Ask about runway, funding, costs, or break-even analysis.",
+            missing_inputs=["A finance-related question"],
+            limitations=["This is outside Finance's scope; Finance handles runway, funding, cost, and break-even questions."],
+        )
+
     asks_break_even = "break-even" in text or "break even" in text
     asks_funding = "funding" in text or "additional money" in text
-    asks_runway = not asks_break_even and not asks_funding
+    asks_runway = not asks_break_even and (
+        not asks_funding or "runway" in text or "money last" in text
+    )
     launch = None
     if asks_runway:
         runway = number("runway_months")
@@ -41,7 +52,9 @@ def finance_agent(question: str, project_context: dict[str, Any]) -> FinanceOutp
         limitations.append("Runway versus launch cannot be compared without both runway_months and target_launch_months.")
 
     if asks_funding:
-        funding, burn, launch = number("secured_funding"), number("monthly_burn"), number("target_launch_months")
+        funding = number("secured_funding")
+        burn = number("monthly_burn")
+        launch = number("target_launch_months")
     else:
         funding = burn = None
     if asks_funding and funding is not None and burn is not None and launch is not None:
@@ -72,10 +85,16 @@ def finance_agent(question: str, project_context: dict[str, Any]) -> FinanceOutp
                        if value is None and name not in missing)
 
     missing = list(dict.fromkeys(missing))
-    if results:
+    if "runway_shortfall_months" in results:
         answer = ("Available runway covers the target launch period."
                   if results.get("runway_shortfall_months", 0) == 0
                   else "Available runway is shorter than the target launch period.")
+        if asks_funding and "funding_gap" not in results:
+            answer += " The funding gap cannot be calculated from the available inputs."
+    elif "funding_gap" in results:
+        answer = "The funding gap is calculated from secured funding, monthly burn, and time to launch."
+    elif "break_even_units_per_month" in results:
+        answer = "The break-even volume is calculated from unit price and costs."
     else:
         answer = "The requested financial calculation cannot be supported by the supplied inputs."
     if missing:

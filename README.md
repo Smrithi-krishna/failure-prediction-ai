@@ -1,127 +1,153 @@
 # Failure Prediction AI
 
-Failure Prediction AI is a FastAPI and Streamlit workspace for evaluating early-stage projects. It stores project inputs in PostgreSQL, generates evidence-aware market and risk analysis, and exposes a LangGraph question workflow for finance, research, and what-if scenarios.
+Failure Prediction AI is a FastAPI service and Streamlit dashboard that helps early-stage teams record a project and review generated analysis and risk estimates.
 
-## Highlights
+## Why
 
-- Project intake and persistence with PostgreSQL.
-- MarketAnalysisV2 qualitative analysis from submitted project information.
-- Deterministic Assessment V2 risk, feasibility, and success-index calculations.
-- SWOT generation with evidence-reference validation.
-- Milestone 3 recommendations, mitigations, and LangGraph agent questions.
-- Interactive FastAPI documentation and a Streamlit dashboard.
+Early project decisions often have to be made with incomplete information. This app collects project details and turns them into a qualitative summary, structured risk and feasibility assessments, and suggested next steps. It keeps missing inputs visible instead of treating them as zero. Its scores are heuristics and its generated market summary is not externally verified.
 
-## Technology and architecture
+## Key features
 
-| Layer | Implementation |
-| --- | --- |
-| UI | Streamlit (`frontend/`) |
-| API | FastAPI, Pydantic, Uvicorn |
-| Persistence | SQLAlchemy and PostgreSQL |
-| Generation | Google GenAI SDK and the configured Gemini model |
-| Workflow | LangGraph (`finance`, `research`, and `what_if` agents) |
-| Tests | Pytest with mocked Gemini calls |
+- Save and review project details, including stage, team, budget, runway, customers, and competitors.
+- Generate an AI-written project and market summary from submitted details; the result is labeled unverified.
+- Review heuristic risk and feasibility scores by category, with missing information called out.
+- Generate SWOT analysis, recommendations, risk mitigations, and a project roadmap.
+- Ask finance, research, and what-if questions about a project with a saved V2 assessment.
 
-The high-level flow is:
+## Quick start
+
+Prerequisites: Python 3.10 or newer, PostgreSQL, and a Gemini API key. Create the PostgreSQL database before starting the API.
+
+1. Create a virtual environment and install dependencies (PowerShell):
+
+   ```powershell
+   py -3 -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install --upgrade pip
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+
+2. Create the local environment file:
+
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+   Edit `.env` and set `DATABASE_URL` and `GEMINI_API_KEY`. On startup, the API creates missing application tables.
+
+3. Start the API:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m uvicorn main:app --reload
+   ```
+
+4. In a second terminal, start the dashboard:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m streamlit run frontend/app.py
+   ```
+
+The API listens at `http://127.0.0.1:8000`. Interactive API documentation is at [`/docs`](http://127.0.0.1:8000/docs). The dashboard uses that API address by default; set `API_URL` to override it.
+
+## Example
+
+The agent question endpoint expects an agent name and question. This request and shortened response shape are from `tests/test_agent_api.py`; the test mocks the generated answer.
+
+```http
+POST /milestone3/projects/8/agent-question
+Content-Type: application/json
+
+{"agent":"finance","question":"Does my runway cover launch?"}
+```
+
+```json
+{
+  "project_id": 8,
+  "assessment_id": 19,
+  "market_analysis_id": 12,
+  "status": "complete",
+  "validation_status": "valid",
+  "result": {
+    "answer": "Synthetic test answer.",
+    "missing_inputs": ["runway_months"]
+  }
+}
+```
+
+The endpoint requires a saved, compatible V2 market analysis and V2 assessment for the project.
+
+## How it works
+
+The dashboard sends requests to FastAPI. Routers load and save project and analysis records through SQLAlchemy; services calculate heuristic assessments and call Gemini for generated text. Finance and what-if agent calculations are deterministic. The research agent reuses supported evidence in saved analysis when available and otherwise labels its generated answer unverified.
 
 ```text
-Streamlit -> FastAPI routers -> services -> PostgreSQL
-                                  \-> Gemini generation / LangGraph
+Streamlit dashboard -> FastAPI -> SQLAlchemy -> PostgreSQL
+                                  |-> scoring services
+                                  |-> Gemini API
+                                  |-> finance / research / what-if workflow
 ```
 
-## Milestone progress
+The API also exposes these main operations:
 
-| Milestone | Delivered |
+| Operation | Routes |
 | --- | --- |
-| 1 | Project submission, validation, persistence, and MarketAnalysisV2 generation/retrieval. |
-| 2 | Assessment V2 with deterministic risk and feasibility scoring, success-index calculation, SWOT, evidence limitations, and persistence. V1 assessment routes remain available for compatibility. |
-| 3 | Assessment-backed recommendations and mitigations plus the LangGraph agent-question endpoint. |
+| Projects | `POST /projects`, `GET /projects`, `GET /projects/{project_id}` |
+| Market analysis | `POST` and `GET /projects/{project_id}/market-analysis` |
+| Assessments | V1: `/projects/{project_id}/assessment`; V2: `/v2/projects/{project_id}/assessment` (both `POST` and `GET`) |
+| Recommendations and mitigations | `POST` and `GET /milestone3/projects/{project_id}/recommendations-mitigations` |
+| Agent questions | `POST /milestone3/projects/{project_id}/agent-question` |
+| Project roadmap | `POST` and `GET /projects/{project_id}/roadmap` |
 
-## Assessment V2
+## Configuration
 
-Assessment V2 combines project inputs with the latest compatible MarketAnalysisV2. It provides:
+| Variable | Purpose | Default or example value |
+| --- | --- | --- |
+| `DATABASE_URL` | PostgreSQL connection used by the API | Required; `.env.example` shows `postgresql+psycopg2://<username>:<password>@localhost:5432/<database>` |
+| `GEMINI_API_KEY` | Authenticates Gemini requests | Required; no default |
+| `GEMINI_MODEL` | Gemini model used for generation | `gemini-3.5-flash-lite` |
+| `GEMINI_TIMEOUT_MS` | Timeout for the standard Gemini client, in milliseconds | `12000` |
+| `GEMINI_RESEARCH_TIMEOUT_MS` | Timeout for the separate research client, in milliseconds | `60000`; the current market analysis and research fallback do not use that client |
+| `API_URL` | API base address used by the Streamlit dashboard | `http://127.0.0.1:8000` |
+| `LOG_LEVEL` | Python logging level for the API | `INFO` |
 
-- Risk categories for financial, market, technical, operational, and execution concerns.
-- Feasibility metrics for financial sustainability, team capability, competitive advantage, and resource availability.
-- A bounded, heuristic success index (not a calibrated probability).
-- SWOT points whose source-verified classification requires valid evidence references.
-- Explicit assumptions, missing information, and limitations when evidence is insufficient.
+## Testing
 
-Ungrounded market analysis is never treated as verified market evidence. Market-derived scoring requires sourced evidence; unsupported values remain unknown or unavailable.
-
-## LangGraph workflow
-
-`POST /milestone3/projects/{project_id}/agent-question` routes a question to one of three agents:
-
-| Agent | Behavior |
-| --- | --- |
-| Finance | Deterministic calculations from the saved project and assessment. |
-| Research | Uses saved source-backed MarketAnalysisV2 evidence first; otherwise ordinary Gemini generation returns `ungrounded` and carries no fabricated citations or source IDs. |
-| What-if | Deterministically recalculates supported assessment values for a proposed change. |
-
-The graph validates each final response before it is returned by the API.
-
-## Gemini and Free Tier behavior
-
-- The default model is `gemini-3.5-flash-lite` (`GEMINI_MODEL` can override it).
-- Application generation uses ordinary Gemini calls; Google Search grounding is not required by the active workflow.
-- Market Analysis V2 and Research fallback responses are labelled `ungrounded` and are not externally verified.
-- Recommendations, mitigations, and SWOT use ordinary Gemini generation. Finance and What-If remain deterministic.
-- The Gemini API Free Tier does not provide Google Search grounding. A Gemini consumer/Pro subscription does not upgrade API project billing or quota.
-- Never interpret ungrounded output as a citation, verified competitor finding, market figure, or evidence-backed confidence value.
-
-## Installation
-
-Prerequisites: Python 3.10+, PostgreSQL, and a Gemini API key with access to the configured model.
-
-```powershell
-py -3 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-Copy-Item .env.example .env
-```
-
-Set these values in `.env`:
-
-```dotenv
-DATABASE_URL=postgresql+psycopg2://<username>:<password>@localhost:5432/<database>
-GEMINI_MODEL=gemini-3.5-flash-lite
-GEMINI_API_KEY=<your-gemini-api-key>
-```
-
-Keep `.env` private. Create the PostgreSQL database before starting the API; startup initializes the application tables.
-
-## Run locally
-
-Start the API:
-
-```powershell
-.\.venv\Scripts\python.exe -m uvicorn main:app --reload
-```
-
-Start the dashboard in a second terminal:
-
-```powershell
-.\.venv\Scripts\python.exe -m streamlit run frontend/app.py
-```
-
-The API defaults to `http://127.0.0.1:8000`; the dashboard defaults to that API URL and accepts an `API_URL` override. Swagger UI is available at [`/docs`](http://127.0.0.1:8000/docs), with ReDoc at [`/redoc`](http://127.0.0.1:8000/redoc).
-
-Useful API routes include:
-
-- `POST /projects` and `GET /projects/{project_id}`
-- `POST`/`GET /projects/{project_id}/market-analysis`
-- `POST`/`GET /v2/projects/{project_id}/assessment`
-- `POST`/`GET /milestone3/projects/{project_id}/recommendations-mitigations`
-- `POST /milestone3/projects/{project_id}/agent-question`
-- `GET /health`, `/health/db`, and `/ready`
-
-## Tests
-
-Run the suite from the repository root:
+Run the test suite from the repository root:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-The automated tests mock Gemini calls and do not require live Gemini access. Keep live API checks separate from unit and integration tests.
+The tests mock Gemini calls and use SQLite-backed fixtures for database tests; they do not verify live Gemini access or a live PostgreSQL deployment.
+
+## Limitations
+
+- Market analysis summarizes submitted project information. It does not perform web search, and its market claims, figures, competitors, and sources are not independently verified.
+- Research questions can reuse source-backed excerpts already present in saved analysis. Without relevant evidence, the answer is generated without web search and marked unverified.
+- Risk, feasibility, and success index calculations are heuristics. The success index is not a calibrated probability; missing or unsupported data can leave scores unavailable. See the scoring rubric for the inputs and rules.
+- The API does not define user authentication or project ownership checks.
+- Existing databases may need the SQL migrations applied to add V2 and roadmap storage. See the migration guide before using an existing database.
+
+## Project structure
+
+```text
+frontend/       Streamlit dashboard and views
+routers/        FastAPI route handlers
+services/       Analysis, scoring, generation, and agent workflows
+migrations/     Versioned PostgreSQL schema changes
+docs/           Integration notes and scoring rubric
+tests/          Pytest suite
+main.py         FastAPI application and startup
+models.py       SQLAlchemy project and analysis models
+schemas*.py     Request and response models
+```
+
+## Further reading
+
+- Interactive API reference: [`/docs`](http://127.0.0.1:8000/docs) when the API is running
+- [AI integration notes](docs/AI_INTEGRATION.md)
+- [Scoring rubric](docs/SCORING_RUBRIC_V1.md)
+- [Database migration guide](migrations/README.md)
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).

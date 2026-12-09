@@ -1,68 +1,70 @@
 from services.milestone3_agents import build_agent_graph
-from services.milestone3_agents.shared import load_context, route_question
+from services.milestone3_agents.shared import load_context
 
 
-def test_load_context_copies_supplied_context_without_database_access():
+def test_load_context_copies_supplied_context_and_selection():
     project = {"budget": 1000}
-    state = load_context({"project_id": 7, "project_context": project, "question": "Will money last?"})
-    assert state["project_id"] == 7
+    state = load_context({"agent": "finance", "project_context": project})
+    assert state["agent"] == "finance"
     assert state["project_context"] == project
     assert state["project_context"] is not project
-    assert state["agent_output"] is None
 
 
-def test_question_router_selects_three_supported_intents():
-    assert route_question("Will my money last until launch?") == "finance"
-    assert route_question("What regulations apply to this industry?") == "research"
-    assert route_question("What if I add two engineers?") == "what_if"
-
-
-def test_question_router_marks_ambiguous_and_unmatched_questions():
-    assert route_question("Should I increase funding based on new regulations?") == "ambiguous"
-    assert route_question("Hello") == "ambiguous"
-
-
-def test_reported_research_question_routes_to_research():
-    question = "What are the main market opportunities and competitive challenges for my predictive maintenance startup?"
-    assert route_question(question) == "research"
-
-
-def test_reported_hypothetical_question_prioritizes_what_if():
-    question = "What would happen to my project's financial risk and feasibility if the runway increased from 12 months to 18 months?"
-    assert route_question(question) == "what_if"
-
-
-def test_hypothetical_variants_route_to_what_if_before_finance_terms():
-    assert route_question("How does financial risk change if I changed my runway?") == "what_if"
-    assert route_question("What happens if we increase budget?") == "what_if"
-
-
-def test_research_intents_route_without_competitor_keyword():
-    assert route_question("Summarize industry analysis and current market trends") == "research"
-
-
-def test_genuine_financial_question_still_routes_to_finance():
-    assert route_question("What is my burn rate and will my money last until launch?") == "finance"
-
-
-def test_graph_routes_to_selected_contract_node_or_ends_ambiguous():
+def test_graph_executes_explicitly_selected_nodes_independent_of_question():
     graph = build_agent_graph()
-    finance = graph.invoke({"question": "Will my money last until launch?", "project_id": 1,
+    finance = graph.invoke({"agent": "finance", "question": "Tell me about competitors",
                             "project_context": {}, "market_analysis": None, "assessment": None})
-    ambiguous = graph.invoke({"question": "Hello", "project_id": 1,
-                              "project_context": {}, "market_analysis": None, "assessment": None})
-    assert finance["selected_agent"] == "finance"
-    assert finance["agent_status"] == "complete"
-    assert finance["agent_output"].calculation_results == {}
-    assert ambiguous["selected_agent"] is None
-    assert ambiguous["agent_status"] == "ambiguous"
-
-
-def test_graph_routes_reported_questions_to_research_and_what_if_nodes():
-    graph = build_agent_graph()
-    research = graph.invoke({"question": "What are the main market opportunities and competitive challenges for my predictive maintenance startup?", "project_id": 1,
+    research = graph.invoke({"agent": "research", "question": "Will my runway last?",
                              "project_context": {}, "market_analysis": None, "assessment": None})
-    what_if = graph.invoke({"question": "What would happen to my project's financial risk and feasibility if the runway increased from 12 months to 18 months?", "project_id": 1,
+    what_if = graph.invoke({"agent": "what_if", "question": "Hello",
                             "project_context": {}, "market_analysis": None, "assessment": None})
-    assert research["selected_agent"] == "research"
-    assert what_if["selected_agent"] == "what_if"
+    assert finance["agent"] == "finance"
+    assert finance["agent_status"] == "complete"
+    assert research["agent"] == "research"
+    assert what_if["agent"] == "what_if"
+
+
+def test_graph_rejects_missing_or_invalid_selection_without_running_agent():
+    graph = build_agent_graph()
+    for selected in (None, "other"):
+        result = graph.invoke({"agent": selected, "question": "Will my runway last?",
+                               "project_context": {"runway_months": 12}, "market_analysis": None, "assessment": None})
+        assert result["agent_status"] == "error"
+        assert result["validation_status"] == "invalid"
+        assert result["agent_output"] is None
+
+
+def test_selected_finance_does_not_switch_for_research_keywords():
+    result = build_agent_graph().invoke({"agent": "finance", "question": "What are the main market opportunities?",
+        "project_context": {}})
+    assert result["agent"] == "finance"
+    assert result["agent_status"] == "complete"
+    assert "scope" in " ".join(result["final_response"]["limitations"]).lower()
+
+
+def test_selected_research_does_not_switch_for_finance_keywords(monkeypatch):
+    import importlib
+    research = importlib.import_module("services.milestone3_agents.research_agent")
+    monkeypatch.setattr(research, "research_question", lambda *_: (_ for _ in ()).throw(AssertionError("out-of-scope generation executed")))
+    result = build_agent_graph().invoke({"agent": "research", "question": "Does my runway cover launch?",
+        "project_context": {}})
+    assert result["agent"] == "research"
+    assert result["agent_status"] == "complete"
+    assert "scope" in " ".join(result["final_response"]["limitations"]).lower()
+
+
+def test_selected_what_if_does_not_switch_for_finance_keywords():
+    result = build_agent_graph().invoke({"agent": "what_if", "question": "What if we extend runway by 6 months?",
+        "project_context": {}, "market_analysis": None,
+        "assessment": {"risk_assessment": {}, "feasibility": {}, "success_prediction": {}}})
+    assert result["agent"] == "what_if"
+    assert result["agent_status"] == "complete"
+
+
+def test_selected_what_if_returns_scope_limit_for_non_scenario_question():
+    result = build_agent_graph().invoke({"agent": "what_if", "question": "What are my financial risks?",
+        "project_context": {}, "market_analysis": None,
+        "assessment": {"risk_assessment": {}, "feasibility": {}, "success_prediction": {}}})
+    assert result["agent"] == "what_if"
+    assert result["agent_status"] == "complete"
+    assert "scope" in " ".join(result["final_response"]["limitations"]).lower()

@@ -40,7 +40,7 @@ def test_question_returns_agent_result(api, monkeypatch):
             project_id=8,
             assessment_id=19,
             market_analysis_id=12,
-            selected_agent="finance",
+            agent="finance",
             status="complete",
             validation_status="valid",
             result={
@@ -61,17 +61,19 @@ def test_question_returns_agent_result(api, monkeypatch):
 
     response = client.post(
         "/milestone3/projects/8/agent-question",
-        json={"question": "  Does my runway cover launch?  "},
+        json={"agent": "finance", "question": "  Does my runway cover launch?  "},
     )
 
     assert response.status_code == 200
     assert response.json()["assessment_id"] == 19
     assert response.json()["market_analysis_id"] == 12
+    assert "agent" not in response.json() and "selected_agent" not in response.json()
     assert response.json()["result"]["answer"] == (
         "Synthetic test answer."
     )
     assert captured == {
         "project_id": 8,
+        "agent": "finance",
         "question": "Does my runway cover launch?",
         "db": db,
     }
@@ -81,10 +83,12 @@ def test_question_returns_agent_result(api, monkeypatch):
     "body",
     [
         {},
+        {"agent": "finance", "question": "Runway?", "extra": True},
+        {"agent": "auto", "question": "Runway?"},
         {"question": ""},
         {"question": "   "},
         {"question": "x" * 4001},
-        {"question": "Runway?", "unexpected": True},
+        {"agent": "finance", "question": "Runway?", "unexpected": True},
     ],
 )
 def test_invalid_question_is_rejected_before_service(
@@ -144,7 +148,7 @@ def test_service_failures_return_controlled_responses(
 
     response = client.post(
         "/milestone3/projects/8/agent-question",
-        json={"question": "Does my runway cover launch?"},
+        json={"agent": "finance", "question": "Does my runway cover launch?"},
     )
 
     assert response.status_code == expected_status
@@ -154,7 +158,7 @@ def test_service_failures_return_controlled_responses(
         db.rollback.assert_called_once()
 
 
-@pytest.mark.parametrize("status", ["ambiguous", "error", "ungrounded"])
+@pytest.mark.parametrize("status", ["error", "ungrounded"])
 def test_graph_status_is_preserved(api, monkeypatch, status):
     client, _ = api
 
@@ -177,7 +181,7 @@ def test_graph_status_is_preserved(api, monkeypatch, status):
 
     response = client.post(
         "/milestone3/projects/8/agent-question",
-        json={"question": "Help me"},
+        json={"agent": "finance", "question": "Help me"},
     )
 
     assert response.status_code == 200

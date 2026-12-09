@@ -9,6 +9,7 @@ class AgentQuestionRequest(BaseModel):
         str_strip_whitespace=True,
     )
 
+    agent: Literal["finance", "research", "what_if"]
     question: str = Field(
         ...,
         min_length=1,
@@ -21,16 +22,9 @@ class AgentQuestionResponse(BaseModel):
     assessment_id: int
     market_analysis_id: int
 
-    selected_agent: Literal[
-        "finance",
-        "research",
-        "what_if",
-    ] | None = None
-
     status: Literal[
         "complete",
         "ungrounded",
-        "ambiguous",
         "error",
     ]
 

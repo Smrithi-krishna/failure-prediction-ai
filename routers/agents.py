@@ -35,6 +35,7 @@ def ask_project_agent(
     try:
         return answer_project_question(
             project_id=project_id,
+            agent=request.agent,
             question=request.question,
             db=db,
         )
