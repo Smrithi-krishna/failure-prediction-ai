@@ -1,5 +1,6 @@
 import html
 import json
+import time
 from urllib.error import HTTPError, URLError
 
 import streamlit as st
@@ -98,6 +99,12 @@ def show_assessment(response: dict):
     cols = st.columns(3)
     with cols[0]:
         score_card("Overall Risk Score", _score(risk.get("overall_risk_score")), risk_level.upper(), risk_color)
+        if risk.get("basis"):
+            st.caption(f"Basis: {risk['basis']}")
+        if risk.get("overall_risk_score") is None:
+            reasons = risk.get("score_unavailable_reasons") or []
+            if reasons:
+                st.warning("Score unavailable: " + "; ".join(str(reason) for reason in reasons))
         if risk.get("overall_risk_score") is not None:
             st.progress(max(0.0, min(1.0, risk["overall_risk_score"] / 100)))
     with cols[1]:
@@ -130,6 +137,8 @@ def show_assessment(response: dict):
                 st.markdown(_badge(item.get("status"), STATUS_COLORS.get(item.get("status"), "#6B7280")), unsafe_allow_html=True)
             with top[2]:
                 st.markdown(f"<strong style='color:{color}'>{_score(item.get('score'))} · {html.escape(str(item.get('risk_level', 'unknown')).title())}</strong>", unsafe_allow_html=True)
+                if item.get("basis"):
+                    st.caption(f"Basis: {item['basis']}")
             if item.get("explanation"):
                 st.write(item["explanation"])
             if item.get("key_factors"):
@@ -217,9 +226,20 @@ def page_risk():
 
     method = "POST" if generate else "GET"
     try:
+        started = time.perf_counter()
         with st.spinner("Generating Assessment V2 — this may take a few minutes..." if generate else "Loading Assessment V2..."):
             response = call_api(f"/v2/projects/{int(project_id)}/assessment", method, timeout=120 if generate else 15)
+        elapsed = time.perf_counter() - started
+        if generate:
+            label = "within" if elapsed <= 5 else "above"
+            st.caption(f"Assessment report generation time: {elapsed:.2f}s ({label} the 5s target; measured client-side, not a guarantee).")
         show_assessment(response)
+        st.download_button(
+            "Download Assessment V2 JSON",
+            data=json.dumps(response, indent=2, default=str),
+            file_name=f"ventureanalyzer-assessment-v2-{int(project_id)}.json",
+            mime="application/json",
+        )
         if st.button("Open Recommendations & Mitigations"):
             st.session_state["page"] = "Recommendations"
             st.session_state["current_project_id"] = int(project_id)

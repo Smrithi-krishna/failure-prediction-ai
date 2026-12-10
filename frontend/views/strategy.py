@@ -119,9 +119,8 @@ def _render_result(payload):
                 st.markdown(f"- {item}")
 
 
-def _render_agent_response(payload):
+def _render_agent_response(payload, selected_agent):
     status = payload.get("status", "error")
-    selected = payload.get("selected_agent") or "not selected"
     result = payload.get("result") or {}
 
     if status == "ambiguous":
@@ -135,13 +134,13 @@ def _render_agent_response(payload):
             st.caption(item)
         return
 
-    st.markdown(f"<p class='va-section-label'>Agent: {html.escape(str(selected))} · Status: {html.escape(str(status))}</p>", unsafe_allow_html=True)
+    st.markdown(f"<p class='va-section-label'>Agent: {html.escape(str(selected_agent))} · Status: {html.escape(str(status))}</p>", unsafe_allow_html=True)
     if result.get("answer"):
         with st.container(border=True):
             st.subheader("Answer")
             st.write(result["answer"])
 
-    if selected == "finance":
+    if selected_agent == "finance":
         calculations = result.get("calculation_results") or {}
         table = result.get("calculation_table") or []
         if calculations:
@@ -150,7 +149,7 @@ def _render_agent_response(payload):
         if table:
             st.dataframe(table, use_container_width=True, hide_index=True)
         missing = result.get("missing_inputs") or []
-    elif selected == "research":
+    elif selected_agent == "research":
         claims = result.get("claims") or []
         if claims:
             st.subheader("Research Claims")
@@ -182,8 +181,17 @@ def _render_agent_response(payload):
             st.dataframe(rows, use_container_width=True, hide_index=True)
         if result.get("applied_modifications"):
             st.caption("Applied changes: " + ", ".join(f"{key} = {value}" for key, value in result["applied_modifications"].items()))
+        report = result.get("modification_report") or []
+        if report:
+            st.subheader("Scenario changes")
+            st.dataframe(report, use_container_width=True, hide_index=True)
         if result.get("changed_metrics"):
             st.caption("Changed metrics: " + ", ".join(result["changed_metrics"]))
+        unavailable = result.get("score_unavailable_reasons") or {}
+        if unavailable:
+            for metric, reasons in unavailable.items():
+                if reasons:
+                    st.warning(f"{metric.title()} score unavailable: " + "; ".join(str(reason) for reason in reasons))
         for explanation in result.get("explanations") or []:
             st.markdown(f"- {explanation}")
         missing = result.get("missing_inputs") or []
@@ -243,24 +251,72 @@ def page_strategy():
             st.error("The backend returned an invalid JSON response.")
 
     st.divider()
+    st.subheader("Project Roadmap")
+    st.caption("Generate a practical roadmap from the project and latest available Assessment V2 context, or load the saved version.")
+    roadmap_generate, roadmap_load = st.columns(2)
+    create_roadmap = roadmap_generate.button("Generate roadmap", use_container_width=True)
+    load_roadmap = roadmap_load.button("Load saved roadmap", use_container_width=True)
+    if create_roadmap or load_roadmap:
+        try:
+            with st.spinner("Generating roadmap..." if create_roadmap else "Loading roadmap..."):
+                roadmap_payload = call_api(
+                    f"/projects/{int(project_id)}/roadmap",
+                    "POST" if create_roadmap else "GET",
+                    timeout=120 if create_roadmap else 15,
+                )
+            roadmap = roadmap_payload.get("roadmap") or {}
+            if roadmap.get("summary"):
+                st.write(roadmap["summary"])
+            for index, phase in enumerate(roadmap.get("phases") or [], 1):
+                with st.container(border=True):
+                    st.markdown(f"**{index}. {phase.get('title', 'Roadmap step')}**")
+                    if phase.get("goal"):
+                        st.write(phase["goal"])
+                    for action in phase.get("action_steps") or []:
+                        st.markdown(f"- {action}")
+                    if phase.get("deliverable"):
+                        st.caption(f"Deliverable: {phase['deliverable']}")
+                    if phase.get("completion_check"):
+                        st.caption(f"Completion check: {phase['completion_check']}")
+            for label, values in (("Assumptions", roadmap.get("assumptions")), ("Information needed", roadmap.get("missing_information"))):
+                if values:
+                    with st.expander(label):
+                        for value in values:
+                            st.markdown(f"- {value}")
+        except HTTPError as error:
+            if error.code == 404:
+                st.info("No saved roadmap exists for this project yet. Generate one first.")
+            elif error.code in (502, 504):
+                st.error(f"Roadmap generation is temporarily unavailable: {_detail(error)}")
+            else:
+                st.error(f"Roadmap request failed ({error.code}): {_detail(error)}")
+        except (TimeoutError, URLError):
+            st.error("Could not reach the roadmap service. Try again later.")
+        except json.JSONDecodeError:
+            st.error("The backend returned an invalid roadmap response.")
+
     st.subheader("LangGraph Agent Workspace")
-    st.caption("Ask a finance, research, or What-If question about the selected project. The backend routes the question to the appropriate agent.")
+    st.caption("Choose the specialist for each question. The backend dispatches the selected agent directly.")
+    agent_labels = {"Finance": "finance", "Research": "research", "What-If": "what_if"}
+    agent_label = st.selectbox("Agent", list(agent_labels), key="agent_selection")
+    selected_agent = agent_labels[agent_label]
     question = st.text_area(
         "Question",
         placeholder="Examples: Will our runway cover the target launch? · What if we add two engineers? · What regulations affect this market?",
         max_chars=4000,
         key="agent_question",
     )
-    if st.button("Ask agent", type="primary", disabled=not question.strip()):
+    valid_question = 1 <= len(question.strip()) <= 4000
+    if st.button("Ask agent", type="primary", disabled=not valid_question):
         try:
             with st.spinner("Running the agent workflow..."):
                 response = call_api(
                     f"/milestone3/projects/{int(project_id)}/agent-question",
                     "POST",
-                    {"question": question.strip()},
+                    {"agent": selected_agent, "question": question.strip()},
                     timeout=120,
                 )
-            _render_agent_response(response)
+            _render_agent_response(response, selected_agent)
         except HTTPError as error:
             if error.code == 409:
                 st.warning(f"Agent context is not ready: {_agent_error(error)}")

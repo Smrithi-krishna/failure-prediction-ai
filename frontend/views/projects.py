@@ -14,6 +14,18 @@ def _date(value):
         return "—"
 
 
+def _resource_status(path, label):
+    try:
+        call_api(path, "GET", timeout=15)
+        return f"{label}: Available"
+    except HTTPError as error:
+        if error.code == 404:
+            return f"{label}: Not generated"
+        return f"{label}: Unavailable"
+    except (URLError, TimeoutError, json.JSONDecodeError):
+        return f"{label}: Unavailable"
+
+
 def page_projects():
     page_header("My Projects", "A focused view of the ventures you have submitted and the intelligence available for each one.")
     try:
@@ -51,6 +63,27 @@ def page_projects():
 
     default_id = int(st.session_state.get("projects_selected_id") or current or projects[0].get("id"))
     selected_id = st.number_input("Project ID", min_value=1, step=1, value=default_id, key="projects_id_input")
+    if st.button("Refresh workspace status", use_container_width=True):
+        st.session_state["workspace_status_project_id"] = int(selected_id)
+        st.session_state["workspace_status"] = [
+            _resource_status(f"/v2/projects/{int(selected_id)}/assessment", "Assessment V2"),
+            _resource_status(f"/milestone3/projects/{int(selected_id)}/recommendations-mitigations", "Recommendations"),
+            _resource_status(f"/projects/{int(selected_id)}/roadmap", "Roadmap"),
+        ]
+    if st.session_state.get("workspace_status_project_id") == int(selected_id) and st.session_state.get("workspace_status"):
+        st.caption(" · ".join(st.session_state["workspace_status"]))
+
+    nav_cols = st.columns(3)
+    for col, page, label in zip(
+        nav_cols,
+        ("Risk Assessment", "Recommendations", "System Status"),
+        ("Open Assessment", "Open Recommendations", "Check API Status"),
+    ):
+        if col.button(label, use_container_width=True):
+            st.session_state["current_project_id"] = int(selected_id)
+            st.session_state["page"] = page
+            st.rerun()
+
     view_col, retry_col = st.columns([1, 1])
     with view_col:
         view_analysis = st.button("View latest analysis", type="primary", use_container_width=True)
