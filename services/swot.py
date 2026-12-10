@@ -8,6 +8,10 @@ from schemas import SWOTAnalysis
 from services.gemini_service import get_client
 
 
+class SWOTGenerationError(RuntimeError):
+    """SWOT output could not be parsed or validated."""
+
+
 _PROJECT_FIELDS = (
     "project_name", "project_type", "description", "problem_being_solved",
     "proposed_solution", "industry", "target_customers",
@@ -43,10 +47,10 @@ def _market_context(market_analysis: dict | None) -> dict[str, Any] | None:
     analysis = market_analysis.get("market_analysis")
     if isinstance(analysis, dict):
         context["market_analysis"] = analysis
+
     competition = market_analysis.get("competitor_analysis")
     if isinstance(competition, dict):
-        status = competition.get("status")
-        if status == "insufficient":
+        if competition.get("status") == "insufficient":
             context["competitor_analysis"] = {
                 "status": "insufficient",
                 "status_reason": competition.get("status_reason"),
@@ -54,6 +58,7 @@ def _market_context(market_analysis: dict | None) -> dict[str, Any] | None:
             }
         else:
             context["competitor_analysis"] = competition
+
     return context or None
 
 
@@ -159,16 +164,20 @@ Project facts: {json.dumps(project_data, ensure_ascii=False)}
 MarketAnalysis: {json.dumps(market_context, ensure_ascii=False)}
 """
 
+    # Keep API/client failures separate from invalid generated output.
+    response = get_client().models.generate_content(
+        model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+        contents=prompt,
+        config={"response_mime_type": "application/json"},
+    )
+
     try:
-        response = get_client().models.generate_content(
-            model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
-            contents=prompt,
-            config={"response_mime_type": "application/json"},
-        )
         if not response.text:
             raise ValueError("Gemini returned an empty response")
 
         result = json.loads(response.text)
+        if not isinstance(result, dict):
+            raise ValueError("SWOT response must be a JSON object")
 
         valid_ids = {
             item.get("source_id")
@@ -206,20 +215,16 @@ MarketAnalysis: {json.dumps(market_context, ensure_ascii=False)}
 
                 refs = point.get("evidence_refs", [])
                 if not isinstance(refs, list) or any(
-                    ref not in valid_ids for ref in refs
+                    not isinstance(ref, str) or ref not in valid_ids
+                    for ref in refs
                 ):
                     raise ValueError(
                         f"{quadrant} contains an unknown evidence reference"
                     )
 
-                if point["evidence_status"] == "source_verified" and not refs:
-                    point["evidence_status"] = "insufficient_information"
-                    point["evidence_refs"] = []
-                    point["text"] = (
-                        f"Insufficient supporting evidence: {point['text']}"
-                    )
-
-                if point["evidence_status"] == "estimate" and not refs:
+                if point["evidence_status"] in {
+                    "source_verified", "estimate"
+                } and not refs:
                     point["evidence_status"] = "insufficient_information"
                     point["evidence_refs"] = []
                     point["text"] = (
@@ -227,7 +232,7 @@ MarketAnalysis: {json.dumps(market_context, ensure_ascii=False)}
                     )
 
         return result
-    except APIError:
-        raise
-    except Exception as exc:
-        raise RuntimeError(f"SWOT generation failed: {exc}") from exc
+    except (ValueError, TypeError) as exc:
+        raise SWOTGenerationError(
+            f"SWOT generation failed: {exc}"
+        ) from exc
